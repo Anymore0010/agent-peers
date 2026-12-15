@@ -4,3 +4,5 @@ mail/
 logs/
 state/
 *.log
+trusted
+trusted.tmp
