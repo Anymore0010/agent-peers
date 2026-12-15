@@ -873,7 +873,7 @@ cmd_doctor() {
       *) ok "registry row $name -> pane $pane ($st)" ;;
     esac
   else
-    no "no registry row for $name — run: agents init"
+    no "no registry row for $name — inside a Kero pane run: agents init (mailbox-only use needs no row)"
   fi
 
   if [ -n "$home" ]; then
