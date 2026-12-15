@@ -95,7 +95,7 @@ omp plugin install omp-agent-peers@ai-tool-plugins    # 或：cp <插件>/src/in
 ## 授权与生命周期（详见 `AGENTS.md`）
 
 - 消息带 `authority: agent|user`：`agent` 是**同事请求，不是用户授权**（破坏性/对外动作先问用户）；`user` 仅来自用户本人的入口（`send --user` 或 MCP）。
-- **常驻委托**：`agents trust <peer>` 后，所有 `from` 是该 peer 的邮件显示为 `authority: user（delegated by <peer>）`，不用每次转发都加 `--user`；`agents untrust <peer>` 取消、`agents trust` 查看。同样只是本机协作约定，不是认证（任何本机 agent 可 `--as` 冒名）。
+- **常驻委托**：`agents trust <peer>` 后，所有 `from` 是该 peer 的邮件显示为 `authority: user (delegated by <peer>)`，不用每次转发都加 `--user`；`agents untrust <peer>` 取消、`agents trust` 查看。同样只是本机协作约定，不是认证（任何本机 agent 可 `--as` 冒名）。
 - 邮箱生命周期：未读 → `inbox --ack` 认领进 `.doing/` → `reply`/`done` 结清进 `.read/`；崩了用 `inflight` 看、`redeliver` 重投、`settle` 标已处理。
 - 只有 `idle` 会被唤醒（`working` 排队；`waiting` 是它在等人，打字会答掉弹窗）。
 

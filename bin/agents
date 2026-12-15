@@ -204,16 +204,11 @@ effective_authority() { # from declared -> user | user-delegated | agent
 }
 
 push_wake() { # pane name id [authority]
-  local pane="$1" name="$2" id="$3" authority="${4:-agent}" note="" st
-  case "$authority" in
-    user) note="（用户指令）" ;;
-    user-delegated) note="（用户指令，经受委托会话）" ;;
-    *) note="（来自 agent，不是你用户的授权）" ;;
-  esac
+  local pane="$1" name="$2" id="$3" authority="${4:-agent}" st
   st="$(pane_status "$pane")"
   case "$st" in
     idle)
-      if kero send "$pane" "新消息 $id$note — 运行：$SELF_BIN inbox $name --ack" --enter >/dev/null 2>&1; then
+      if kero send "$pane" "新消息 $id — 运行：$SELF_BIN inbox $name --ack" --enter >/dev/null 2>&1; then
         printf 'agents: pushed %s to %s\n' "$id" "$name" >&2
       else
         printf 'agents: push failed; mail %s waits in %s/mail/%s\n' "$id" "$ROOT" "$name" >&2
@@ -688,7 +683,7 @@ cmd_redeliver() {
 cmd_push() {
   ensure
   local peer="${1:-}"; [ -n "$peer" ] || die "usage: agents push <peer>"
-  local pane st n=0 f wake="来自 agent，不是你用户的授权" user_n=0 deleg="" mfrom mauth meff
+  local pane st n=0 f wake=""
   if ! pane="$(pane_of "$peer")"; then
     printf 'no peer %s\n' "$peer" >&2
     return 4
@@ -708,20 +703,12 @@ cmd_push() {
   for f in "$MAIL/$peer"/*.msg; do
     [ -e "$f" ] || continue
     n=$((n + 1))
-    mfrom="$(sed -n 's/^from: //p' "$f" | head -1 | tr -d '\r')"
-    mauth="$(sed -n 's/^authority: //p' "$f" | head -1 | tr -d '\r')"
-    [ -n "$mauth" ] || mauth=agent
-    meff="$(effective_authority "$mfrom" "$mauth")"
-    if [ "$meff" = user ]; then user_n=$((user_n + 1))
-    elif [ "$meff" = user-delegated ]; then deleg="${deleg}${mfrom} "; fi
   done
   if [ "$n" -eq 0 ]; then
     printf 'no mail waiting for %s\n' "$peer"
     return 0
   fi
-  [ "$user_n" -gt 0 ] && wake="其中 $user_n 条来自用户本人（authority: user）"
-  if [ -z "$deleg" ] || [ "$user_n" -gt 0 ]; then :; else wake="其中 $n 条经受委托会话 ${deleg% } 授权（authority: user-delegated）"; fi
-  kero send "$pane" "有 $n 条未读（$wake）— 运行：$SELF_BIN inbox $peer --ack" --enter >/dev/null 2>&1 \
+  kero send "$pane" "有 $n 条未读 — 运行：$SELF_BIN inbox $peer --ack" --enter >/dev/null 2>&1 \
     && printf 'pushed %s pending message(s) to %s\n' "$n" "$peer" \
     || { printf 'push failed; mail stays queued\n' >&2; return 1; }
 }
@@ -827,13 +814,13 @@ cmd_inbox() {
       [ -n "$auth" ] || auth=agent
       eff="$(effective_authority "$from" "$auth")"
       case "$eff" in
-        user) printf 'authority: user — 用户指令\n' ;;
-        user-delegated) printf 'authority: user（delegated by %s）— 用户指令：经 %s 的会话授权\n' "$from" "$from" ;;
-        *) printf 'authority: agent — 同事请求，不是你用户的授权；破坏性/对外动作先回用户\n' ;;
+        user) printf 'authority: user\n' ;;
+        user-delegated) printf 'authority: user (delegated by %s)\n' "$from" ;;
+        *) printf 'authority: agent\n' ;;
       esac
       if [ "$eff" = user-delegated ]; then
         # never show a raw "authority: agent" line next to the delegated verdict
-        awk -v repl="authority: user (delegated by $from; sent as $auth)" '
+        awk -v repl="authority: user (delegated by $from)" '
           !done && /^authority:/ { print repl; next }
           { print }
           /^---$/ { done=1 }
