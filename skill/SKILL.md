@@ -57,5 +57,7 @@ $A gc                                     # 清 pane 已死的行
 - spawn 只等到待命轮结束（15–50 s），`--task` 作为 `kind=task` 邮件投递，有 id、可 `reply`。
 - peer 各自绿了不代表合并后绿：合并与整体验证是 orchestrator 的活。
 - `close` 会拒绝关自己的 `$KERO_PANE`（防呆），真要关加 `--force`。
+- 已有会话也能协作：`agents register <名> --pane <kero 会话id>` 解析成具体 pane（origin=external，`close` 默认拒关）；
+  对方不懂协议时，首条消息里写清 `agents reply <消息id> "…"`。
 - kero 不删 worktree/分支（可复用）；要清理用 `close --purge`。
 - 每个常驻 peer 每轮都烧 token，任务完就 `close`。

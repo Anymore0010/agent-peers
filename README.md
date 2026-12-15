@@ -63,6 +63,20 @@ $A done w1 "摘要" ; $A close w1 --purge
 自检：`python mcp/selftest.py`（握手 → tools/list → peers_ls → 一次 send 并校验 `authority: user` 与发件人）。
 环境变量：`AGENTS_MCP_CALLER` 覆盖发件人名字，`AGENTS_BIN` / `AGENTS_BASH` / `AGENTS_ROOT` 同 CLI。
 
+## 和已有会话协作（不 spawn）
+
+`kero ls` 里的会话 id 直接收养即可，注册时解析成它当前的 pane id 并标 `origin=external`（`close` 默认拒关）：
+
+```bash
+$A register autoeval --pane 4j2kdsg --role "AutoEval 开发"   # session 4j2kdsg → pane qjrtvqr
+$A register prot --pane xirsunp --role "PROT 协议标注系统"
+$A send prot "把这个需求转给 autoeval：…"                    # 或直接 send autoeval …
+```
+
+对方 agent 没有 spawn 提示里的协议：首条消息正文写清「收到后用 `agents reply <消息id> "…"` 回」即可
+（它自己 `inbox <名> --ack` 读信，回信人由消息文件决定）。实测 xirsunp ↔ 4j2kdsg 往来一轮
+（`prot → autoeval` 的 note，`autoeval → prot` 的 `PONG-PROT` answer，reply-to 对得上）。
+
 ## 谁能用
 
 | 宿主 | 用法 |

@@ -22,18 +22,18 @@ kid()  { printf '%s-%04x' "$(date '+%Y%m%dT%H%M%S')" "$((RANDOM % 65536))"; }
 ensure() {
   mkdir -p "$MAIL" "$LOGS" "$STATE" "$BIN" || die "cannot create $ROOT"
   if [ ! -f "$REG" ]; then
-    printf 'name\trole\tpane\tpid\tcwd\tparent\tcreated\tdoing\tcharter\n' > "$REG"
+    printf 'name\trole\tpane\tpid\tcwd\tparent\tcreated\tdoing\tcharter\torigin\n' > "$REG"
     return 0
   fi
   # schema grows by appending: positional reads (pane=3, cwd=5, parent=6) stay put
   case "$(head -1 "$REG")" in
-    *$'\tdoing\tcharter') ;;
+    *$'\tdoing\tcharter\torigin') ;;
     *)
       lock
       local tmp
       tmp="$(mktemp)" || { unlock; die "mktemp failed"; }
-      printf 'name\trole\tpane\tpid\tcwd\tparent\tcreated\tdoing\tcharter\n' > "$tmp"
-      tail -n +2 "$REG" | awk -F'\t' -v OFS='\t' '{ for (i = NF + 1; i <= 9; i++) $i = ""; print }' >> "$tmp"
+      printf 'name\trole\tpane\tpid\tcwd\tparent\tcreated\tdoing\tcharter\torigin\n' > "$tmp"
+      tail -n +2 "$REG" | awk -F'\t' -v OFS='\t' '{ for (i = NF + 1; i <= 10; i++) $i = ""; if ($10 == "") $10 = "manual"; print }' >> "$tmp"
       mv "$tmp" "$REG"
       unlock
       ;;
@@ -55,12 +55,12 @@ reg_field() { # name col
   awk -F'\t' -v n="$1" -v c="$2" '$1==n{print $c; exit}' "$REG" 2>/dev/null
 }
 
-reg_add() { # name role pane pid cwd parent
-  local tmp
+reg_add() { # name role pane pid cwd parent [origin]
+  local tmp origin="${7:-manual}"
   lock
   tmp="$(mktemp)" || { unlock; die "mktemp failed"; }
   awk -F'\t' -v OFS='\t' -v n="$1" 'NR>1 && $1!=n' "$REG" > "$tmp" 2>/dev/null
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t\t\n' "$1" "$2" "$3" "$4" "$5" "$6" "$(ts)" >> "$tmp"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t\t\t%s\n' "$1" "$2" "$3" "$4" "$5" "$6" "$(ts)" "$origin" >> "$tmp"
   { head -1 "$REG"; cat "$tmp"; } > "$REG.new" && mv "$REG.new" "$REG"
   rm -f "$tmp"
   unlock
@@ -71,7 +71,7 @@ reg_set() { # name col value
   lock
   tmp="$(mktemp)" || { unlock; die "mktemp failed"; }
   awk -F'\t' -v OFS='\t' -v n="$1" -v c="$2" -v v="$3" \
-    '{ for (i = NF + 1; i <= 9; i++) $i = ""; if ($1 == n) $c = v; print }' "$REG" > "$tmp" 2>/dev/null
+    '{ for (i = NF + 1; i <= 10; i++) $i = ""; if ($1 == n) $c = v; print }' "$REG" > "$tmp" 2>/dev/null
   mv "$tmp" "$REG"
   unlock
 }
@@ -99,6 +99,22 @@ pane_pid() { # pane -> pid
 pane_dir() { # pane -> its real directory (a worktree differs from the requested dir)
   kero status "$1" --json 2>/dev/null | sed -n 's/.*"dir": *"\(.*\)".*/\1/p' | head -1 \
     | awk '{ gsub(/\\\\/, "/"); gsub(/\\/, "/"); print }'
+}
+
+resolve_target() { # pane id or session id -> concrete pane id (a session id would follow focus)
+  local t="$1" out pid
+  out="$(kero status "$t" --json 2>/dev/null)" || return 1
+  if printf '%s' "$out" | grep -q '"panes": \['; then
+    pid="$(printf '%s' "$out" | awk -F': ' '/^  "pid":/{gsub(/,/,"",$2); print $2; exit}')"
+    printf '%s' "$out" | awk -v want="$pid" '
+      /"panes": \[/ { inpanes = 1; next }
+      inpanes && /^      "id":/ { gsub(/[",]/, "", $2); cur = $2 }
+      inpanes && /^      "pid":/ { gsub(/,/, "", $2); if ($2 == want) { print cur; found = 1; exit } }
+      END { if (!found) exit 1 }
+    '
+    return
+  fi
+  printf '%s' "$out" | sed -n 's/^  "id": "\([^"]*\)",\{0,1\}$/\1/p' | head -1
 }
 
 pane_of() { # registered peer name -> pane id (raw pane ids are never actionable)
@@ -239,7 +255,7 @@ cmd_init() {
   self="$(whoami_name)"
   pane="${KERO_PANE:-}"
   if [ -n "$pane" ]; then
-    reg_add "$self" "orchestrator" "$pane" "$(pane_pid "$pane")" "$(windir "$PWD")" "-"
+    reg_add "$self" "orchestrator" "$pane" "$(pane_pid "$pane")" "$(windir "$PWD")" "-" "manual"
   fi
   printf 'root   %s\nself   %s\npane   %s\n' "$ROOT" "$self" "${pane:--}"
 }
@@ -310,15 +326,15 @@ cmd_status() {
   local pane st pid
   pane="$(pane_of "$name")" || die "no peer $name"
   st="$(pane_status "$pane")"; pid="$(pane_pid "$pane")"
-  printf 'name\t%s\npane\t%s\nstatus\t%s\npid\t%s\nrole\t%s\ncwd\t%s\nparent\t%s\ndoing\t%s\ncharter\t%s\n' \
+  printf 'name\t%s\npane\t%s\nstatus\t%s\npid\t%s\nrole\t%s\ncwd\t%s\nparent\t%s\ndoing\t%s\ncharter\t%s\norigin\t%s\n' \
     "$name" "$pane" "$st" "$pid" "$(reg_field "$name" 2)" "$(reg_field "$name" 5)" "$(reg_field "$name" 6)" \
-    "$(reg_field "$name" 8)" "$(reg_field "$name" 9)"
+    "$(reg_field "$name" 8)" "$(reg_field "$name" 9)" "$(reg_field "$name" 10)"
 }
 
 cmd_register() {
   ensure
   local name="${1:-}"; [ -n "$name" ] && shift || die "usage: agents register <name> --pane <id> [--role R]"
-  local role="peer" pane="" pid="" cwd="$PWD" parent="orchestrator"
+  local role="peer" pane="" pid="" cwd="" parent="orchestrator" resolved
   while [ $# -gt 0 ]; do
     case "$1" in
       --role) role="$2"; shift 2 ;;
@@ -330,9 +346,16 @@ cmd_register() {
     esac
   done
   [ -n "$pane" ] || die "--pane is required"
+  resolved="$(resolve_target "$pane")" || die "no such pane or session: $pane"
+  if [ "$resolved" != "$pane" ]; then
+    printf 'agents: session %s resolves to pane %s\n' "$pane" "$resolved" >&2
+  fi
+  pane="$resolved"
   [ -n "$pid" ] || pid="$(pane_pid "$pane")"
-  reg_add "$name" "$role" "$pane" "$pid" "$(windir "$cwd")" "$parent"
-  printf 'registered %s (%s) pane %s\n' "$name" "$role" "$pane"
+  [ -n "$cwd" ] || cwd="$(pane_dir "$pane")"
+  [ -n "$cwd" ] || cwd="$PWD"
+  reg_add "$name" "$role" "$pane" "$pid" "$(windir "$cwd")" "$parent" "external"
+  printf 'registered %s (%s) pane %s origin=external\n' "$name" "$role" "$pane"
 }
 
 bootstrap() { # name role parent task
@@ -406,7 +429,7 @@ cmd_spawn() {
   pid="$(pane_pid "$pane")"
   local realdir; realdir="$(pane_dir "$pane")"
   [ -n "$realdir" ] || realdir="$d"
-  reg_add "$name" "$role" "$pane" "$pid" "$realdir" "$parent"
+  reg_add "$name" "$role" "$pane" "$pid" "$realdir" "$parent" "spawn"
   printf 'spawned %s\tpane %s\tpid %s\tstatus %s\n' "$name" "$pane" "$pid" "$(pane_status "$pane")"
   # the task goes through the mailbox like any other message: audited, has an id, repliable
   if [ -n "$task" ]; then
@@ -767,11 +790,16 @@ cmd_close() {
       *) die "unknown flag: $1" ;;
     esac
   done
-  local pane cwd repo br
+  local pane cwd repo br origin
   pane="$(reg_field "$name" 3)"
   cwd="$(reg_field "$name" 5)"
+  origin="$(reg_field "$name" 10)"
   if [ "$force" != 1 ] && [ -n "${KERO_PANE:-}" ] && [ "$pane" = "${KERO_PANE}" ]; then
     die "$name points at your own pane ($pane); refusing to close it — use --force if you really mean it"
+  fi
+  # external peers are live sessions agents did not spawn: closing one would kill that session
+  if [ "$force" != 1 ] && [ "$origin" != spawn ]; then
+    die "$name origin=${origin:-manual} (not spawned by agents) — close would affect an existing session; pass --force if you really mean it"
   fi
   [ -n "$pane" ] && kero close "$pane" >/dev/null 2>&1
   reg_del "$name"

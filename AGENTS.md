@@ -77,6 +77,7 @@ $A inflight ; $A redeliver worker-1 ; $A settle worker-1   # 看认领 / 重投 
 $A steer worker-1 "备注：先别动 staging" --timeout 600   # 排队 + 等 idle 自动投递（不注入运行中的 turn）
 $A me --doing "在跑 44 个测试" --charter "维护 parser 与测试"   # 别人靠这个找你
 $A find parser                                         # 按 name/role/cwd/doing/charter 搜
+$A register autoeval --pane 4j2kdsg                    # 收养已有 Kero 会话（解析成具体 pane，origin=external）
 $A doctor                                              # kero/CLI/注册表/安装自检
 $A send worker-1 - < brief.md          # 长消息走 stdin
 $A inbox orchestrator --ack            # 读回执并归档
@@ -113,6 +114,10 @@ $A log worker-1
   CLI 会警告 `queued only`——不会有人读，除非之后 `register` 同名 pane。
 - **只认注册名**：`send/ask/steer/push/wait` 等投递类命令只接受注册表里的 peer 名；
   裸 pane id 不再被当作目标（曾可直接往任意 Kero pane 注入）。要接管别处 pane 先 `agents register`。
+- **协作已有会话**：`agents register <名> --pane <kero 会话 id>` 会把会话解析成具体 pane id 存下
+  （避免聚焦漂移），`origin=external`；`close` 对非 `spawn` 的 peer 默认拒绝（要 `--force`）。
+  外部会话的 agent 没有 spawn 提示里的协议，首条消息正文要写清：收到后运行 `agents reply <消息id> "…"`
+  （它自己 `inbox <名> --ack` 读信，回复人由消息文件决定）。
 - **同名 spawn 被拒**：`spawn` 发现同名活行会报错，`--replace` 才先关旧 pane 再起（防一条消息分给两个 pane）。
 - **`gc` 需要 Kero 可达**：否则所有 pane 都会判 `gone`，`gc` 直接拒绝而不是清空注册表。
 - **单槽投递**：同一个发送者对一个 peer 只允许一条未读消息；再发会 `exit 3`，
