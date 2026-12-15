@@ -35,7 +35,7 @@ git clone https://github.com/Anymore0010/agent-peers.git agent-peers
 cd agent-peers
 ./install.sh                   # 装 skill 到 ~/.agents/skills/agent-peers/，并打印 CLI 路径
 export PATH="$PWD/bin:$PATH"   # 可选：之后直接敲 agents；否则用 bin/agents
-agents doctor                  # 体检：kero / CLI / 注册表 / 安装
+agents doctor                  # 体检：kero / CLI / 注册表 / 安装；无 Kero 或还没 agents init 时会有 FAIL 且 exit 1，属预期
 ```
 
 在 Kero 的会话里（最完整用法）：
