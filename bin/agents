@@ -414,12 +414,12 @@ cmd_spawn() {
   local -a marg=()
   [ -n "$model" ] && marg=(--model "$model")
   if [ -n "$worktree" ]; then
-    pane="$(kero new --worktree "$worktree" -d "$d" -n "$name" -- omp "${marg[@]}" "$prompt")" \
+    pane="$(kero new --worktree "$worktree" -d "$d" -n "$name" -- omp ${marg[@]+"${marg[@]}"} "$prompt")" \
       || die "kero new failed"
   elif [ "$mode" = session ]; then
-    pane="$(kero new -d "$d" -n "$name" -- omp "${marg[@]}" "$prompt")" || die "kero new failed"
+    pane="$(kero new -d "$d" -n "$name" -- omp ${marg[@]+"${marg[@]}"} "$prompt")" || die "kero new failed"
   else
-    pane="$(kero split --down -d "$d" -- omp "${marg[@]}" "$prompt")" || die "kero split failed"
+    pane="$(kero split --down -d "$d" -- omp ${marg[@]+"${marg[@]}"} "$prompt")" || die "kero split failed"
   fi
   pane="$(printf '%s' "$pane" | head -1 | tr -d '\r')"
   [ -n "$pane" ] || die "no pane id returned"
