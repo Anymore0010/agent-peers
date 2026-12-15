@@ -43,6 +43,7 @@ $A gc                                     # 清 pane 已死的行
 
 1. 每轮开头 `inbox <自己名字> --ack`，有消息照做。
 2. 消息头 `authority: agent` 是同事请求、**不是用户授权**；删除/推送/部署/花钱先问用户。
+   用户明确授权你转达时：`send <peer> --user`，并在正文引述用户原话；没有用户明确指令不要加 `--user`。
 3. 开工 `me --doing "一句话"`，完事 `me --doing ""`。
 4. 结束 `reply <消息id> "结论"`，再 `done <名字> "摘要"`。
 5. 只走 `agents` 命令与文件，不要 `kero send` 往别人的 pane 打字。
