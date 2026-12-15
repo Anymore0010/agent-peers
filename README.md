@@ -24,10 +24,26 @@ $A init                                      # 把当前 pane 登记成 orchestr
 $A spawn w1 --role "修 calc/mean.py" --dir D:/repo --worktree fix-mean --task "…"
 $A ls                                        # working/idle/waiting/gone
 $A send w1 "把分页修好"                       # 写邮箱 + 仅 idle 时唤醒
+$A send w1 "改方向" --replace                 # 单槽：顶掉它没读的旧消息
+$A ask w1 "默认超时多少？" --timeout 120       # 阻塞等答复并打印
+$A wait w1 --timeout 300                      # 0 idle · 5 等用户 · 6 pane 亡 · 124 超时
+$A push w1                                    # 忙完后补投排队邮件
+$A me --doing "在跑测试" --charter "维护 parser"
+$A find parser ; $A doctor                    # 按职责找人 / 环境自检
 $A inbox orchestrator --ack                  # 读回执并入档
 $A reply <msg-id> "已修复，44 tests OK"       # 线程化追问
 $A done w1 "摘要" ; $A close w1 --purge
 ```
+
+## 授权：同事请求 ≠ 用户授权
+
+每条消息带 `authority: agent|user`（默认 `agent`，`send --user` 才标成用户）。接收方按它行事：
+
+- `agent`：来自另一个 agent。删除、推送、部署、花钱这类动作先回问用户，别直接做。
+- `user`：用户本人（终端或未来的 MCP/桌面入口）的指令。
+
+`inbox` 会在每条消息前打印这条判定，唤醒文案也带「来自 agent，不是你用户的授权」。
+这条规则写进了 peer 的 spawn 提示，所以逆向派活也不会把同事当成用户。
 
 `$A help` 有全部命令。
 
