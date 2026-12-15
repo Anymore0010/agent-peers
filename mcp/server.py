@@ -52,13 +52,20 @@ def _sanitize(name):
 
 
 def run(args):
-    proc = subprocess.run(
-        [BASH, CLI, *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    timeout_s = float(os.environ.get("AGENTS_MCP_TIMEOUT", "900"))
+    try:
+        proc = subprocess.run(
+            [BASH, CLI, *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, "", f"timed out after {timeout_s:g}s (raise AGENTS_MCP_TIMEOUT for long ask/steer/spawn)"
+    except OSError as exc:
+        return 127, "", f"cannot run {BASH}: {exc}\nSet AGENTS_BASH (interpreter) or AGENTS_BIN (CLI)"
     return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
 
 
@@ -173,7 +180,7 @@ def call_tool(name, args):
     elif name == "peers_doctor":
         argv = ["doctor"]
     else:
-        return None
+        raise ValueError(f"unknown tool: {name}")
     return run(argv)
 
 
@@ -205,11 +212,26 @@ def handle(request):
     elif method == "tools/call":
         name = params.get("name")
         args = params.get("arguments") or {}
-        result = call_tool(name, args)
-        if result is None:
+        if not isinstance(args, dict):
+            _send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "arguments must be an object"}})
+            return
+        spec = next((tool for tool in tool_specs() if tool["name"] == name), None)
+        if spec is None:
             _send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": f"unknown tool: {name}"}})
             return
-        code, out, err = result
+        missing = [key for key in spec["inputSchema"]["required"] if key not in args]
+        if missing:
+            _send({
+                "jsonrpc": "2.0",
+                "id": rid,
+                "error": {"code": -32602, "message": f"missing required argument(s): {', '.join(missing)}"},
+            })
+            return
+        try:
+            code, out, err = call_tool(name, args)
+        except Exception as exc:  # a bad argument must not take the stdio server down
+            _send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": f"{name} failed: {exc}"}})
+            return
         text = "\n".join(part for part in (out, err) if part) or "(no output)"
         _send({
             "jsonrpc": "2.0",

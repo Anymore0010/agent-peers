@@ -83,7 +83,12 @@ def main():
         check("mail from is the caller", f"from: {CALLER}" in body, body)
         check("send result is not an error", result.get("isError") is False, str(result))
 
-        rpc({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+        bad_args = rpc({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                        "params": {"name": "peers_send", "arguments": {"peer": PROBE}}})
+        check("missing required argument -> -32602",
+              bad_args.get("error", {}).get("code") == -32602, str(bad_args))
+
+        rpc({"jsonrpc": "2.0", "id": 50, "method": "tools/call",
              "params": {"name": "no_such_tool", "arguments": {}}})
         # unknown tool replies with a JSON-RPC error but keeps the server alive
         alive = rpc({"jsonrpc": "2.0", "id": 6, "method": "ping"})

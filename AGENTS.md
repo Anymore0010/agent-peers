@@ -101,6 +101,10 @@ $A log worker-1
 
 - **peer 名是主键**：名字进注册表后才能被 `send` 自动唤醒。发往未注册/已关闭的名字只落邮件，
   CLI 会警告 `queued only`——不会有人读，除非之后 `register` 同名 pane。
+- **只认注册名**：`send/ask/steer/push/wait` 等投递类命令只接受注册表里的 peer 名；
+  裸 pane id 不再被当作目标（曾可直接往任意 Kero pane 注入）。要接管别处 pane 先 `agents register`。
+- **同名 spawn 被拒**：`spawn` 发现同名活行会报错，`--replace` 才先关旧 pane 再起（防一条消息分给两个 pane）。
+- **`gc` 需要 Kero 可达**：否则所有 pane 都会判 `gone`，`gc` 直接拒绝而不是清空注册表。
 - **单槽投递**：同一个发送者对一个 peer 只允许一条未读消息；再发会 `exit 3`，
   要么等它读，要么 `--replace`（旧的进 `.superseded/`）。这样不会堆一打过期指令。
 - **推送只尝试一次**：发送瞬间对端若在收尾（`working`），邮件会留在邮箱。收工用

@@ -101,12 +101,11 @@ pane_dir() { # pane -> its real directory (a worktree differs from the requested
     | awk '{ gsub(/\\\\/, "/"); gsub(/\\/, "/"); print }'
 }
 
-pane_of() { # name or pane-id -> pane id
+pane_of() { # registered peer name -> pane id (raw pane ids are never actionable)
   local p
   p="$(reg_field "$1" 3)"
-  if [ -n "$p" ]; then printf '%s' "$p"; return 0; fi
-  if kero status "$1" --json >/dev/null 2>&1; then printf '%s' "$1"; return 0; fi
-  return 1
+  [ -n "$p" ] || return 1
+  printf '%s' "$p"
 }
 
 windir() { # /c/foo -> C:/foo (kero takes Windows paths)
@@ -190,7 +189,7 @@ do_send() { # from to kind reply_to body push [authority] [replace]
     printf 'id: %s\nfrom: %s\nto: %s\nkind: %s\nreply-to: %s\nauthority: %s\ncreated: %s\n---\n' \
       "$id" "$from" "$to" "$kind" "$rto" "$authority" "$(ts)"
     printf '%s\n' "$body"
-  } > "$f"
+  } > "$f.tmp" && mv "$f.tmp" "$f"
   printf '%s\t%s\t%s\t%s\t%s\n' "$(ts)" "$from" "$to" "$kind" "$id" >> "$LOGS/all.log"
   printf '%s\n' "$id"
   if [ "$push" = 1 ]; then
@@ -323,7 +322,7 @@ EOF
 cmd_spawn() {
   ensure
   local name="${1:-}"; [ -n "$name" ] && shift || die "usage: agents spawn <name> --role R [--dir D] [--task T]"
-  local role="peer" dir="$PWD" worktree="" model="" task="" parent mode="split" task_auth="agent"
+  local role="peer" dir="$PWD" worktree="" model="" task="" parent mode="split" task_auth="agent" replace=0
   parent="$(whoami_name)"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -335,9 +334,20 @@ cmd_spawn() {
       --user) task_auth="user"; shift ;;
       --parent) parent="$2"; shift 2 ;;
       --session) mode="session"; shift ;;
+      --replace) replace=1; shift ;;
       *) die "unknown flag: $1" ;;
     esac
   done
+  # never shadow a live peer: two panes with one name split the mailbox silently
+  if [ -n "$(reg_field "$name" 3)" ]; then
+    if [ "$replace" = 1 ]; then
+      kero close "$(reg_field "$name" 3)" >/dev/null 2>&1
+      reg_del "$name"
+      printf 'replaced existing peer %s\n' "$name" >&2
+    else
+      die "peer $name already registered (pane $(reg_field "$name" 3)); close it or pass --replace"
+    fi
+  fi
   local d prompt pane pid
   d="$(windir "$dir")"
   prompt="$(bootstrap "$name" "$role" "$parent" "$task")"
@@ -687,6 +697,11 @@ cmd_close() {
 
 cmd_gc() {
   ensure
+  # without a reachable Kero every pane_status is "gone": dropping rows then would wipe the registry
+  if ! kero ls >/dev/null 2>&1; then
+    printf 'agents: Kero is not reachable — refusing to gc (every pane would look gone)\n' >&2
+    return 1
+  fi
   local n pane st
   reg_names | while read -r n; do
     pane="$(reg_field "$n" 3)"
