@@ -22,7 +22,7 @@ import sys
 
 ROOT = os.environ.get("AGENTS_ROOT", "D:/Projects/agent-peers").replace("\\", "/").rstrip("/")
 CLI = os.environ.get("AGENTS_BIN") or f"{ROOT}/bin/agents"
-SERVER_VERSION = "0.4.0"
+SERVER_VERSION = "0.5.0"
 
 
 def _bash():
@@ -88,6 +88,10 @@ def tool_specs():
              {"peer": {"type": "string"}}, ["peer"]),
         spec("peers_find", "Find peers by words in name, role, cwd, doing or charter.",
              {"words": {"type": "string"}}, ["words"]),
+        spec("peers_register",
+             "Adopt an existing Kero pane or session (id from kero ls) as a peer: session ids resolve to their concrete pane, origin=external, close refuses unless forced.",
+             {"name": {"type": "string"}, "pane": {"type": "string"}, "role": {"type": "string"},
+              "parent": {"type": "string"}}, ["name", "pane"]),
         spec("peers_send",
              "Send a message to a peer's durable mailbox (pushed when the peer is idle). Messages from this entry "
              "carry authority=user. One waiting message per sender/peer; replace=true supersedes it; kind task|note|question.",
@@ -138,6 +142,12 @@ def call_tool(name, args):
         argv = ["status", a["peer"]]
     elif name == "peers_find":
         argv = ["find", a["words"]]
+    elif name == "peers_register":
+        argv = ["register", a["name"], "--pane", a["pane"]]
+        if a.get("role"):
+            argv += ["--role", a["role"]]
+        if a.get("parent"):
+            argv += ["--parent", a["parent"]]
     elif name == "peers_send":
         argv = ["send", a["peer"], "--as", caller, "--user"]
         if a.get("kind"):
