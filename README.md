@@ -1,0 +1,65 @@
+# agent-peers
+
+多会话 agent 协作的**运行时**：一个 shell CLI + 一套文件协议，让多个 agent 会话互相派活、
+收结论、留审计；配合 [Kero](https://github.com/anthropics/kero) 的 pane 与 git worktree 做隔离。
+
+omp 侧的原生工具封装在 [`ai-tool-plugins`](https://github.com/Anymore0010/ai-tool-plugins)
+的 `omp/omp-agent-peers` 插件里；本仓库是它调用的 CLI 与协议。
+
+```
+bin/agents      全部逻辑（bash，零第三方依赖）
+AGENTS.md       协议：消息格式、peer 义务、状态语义、坑
+skill/SKILL.md  omp skill（让 agent 一看到就知道怎么用）
+install.sh      把 skill 装到 ~/.agents/skills/agent-peers/
+```
+
+运行时数据默认落在本仓库根（`peers.tsv`、`mail/`、`logs/`、`state/`），已被 `.gitignore`
+排除；换位置用 `AGENTS_ROOT`。
+
+## 快速开始
+
+```bash
+A=./bin/agents
+$A init                                      # 把当前 pane 登记成 orchestrator
+$A spawn w1 --role "修 calc/mean.py" --dir D:/repo --worktree fix-mean --task "…"
+$A ls                                        # working/idle/waiting/gone
+$A send w1 "把分页修好"                       # 写邮箱 + 仅 idle 时唤醒
+$A inbox orchestrator --ack                  # 读回执并入档
+$A reply <msg-id> "已修复，44 tests OK"       # 线程化追问
+$A done w1 "摘要" ; $A close w1 --purge
+```
+
+`$A help` 有全部命令。
+
+## 谁能用
+
+| 宿主 | 用法 |
+| --- | --- |
+| omp | 装 `omp-agent-peers` 插件 → 8 个 `peers_*` 原生工具；或只装 skill 手敲 `bin/agents` |
+| Claude Code / Codex / 其它 agent | 让它读 `AGENTS.md` 后直接跑 `bin/agents`（纯 bash + 文件） |
+| 脚本 / CI | 同上，`--no-push` 时完全不需要 Kero |
+
+## 依赖 Kero 到什么程度
+
+| 能力 | 需要 Kero？ |
+| --- | --- |
+| `send`（`--no-push`）/ `inbox` / `reply` / `done` | 否，纯文件 |
+| `send` 默认（唤醒对端）/ `status` / `ls` 的实时状态 | 是（`kero status` / `kero send`） |
+| `spawn` / `close` | 是（`kero split` / `kero new` / `kero close`） |
+| `gc` | 部分：没有 Kero 时所有 pane 都会判成 `gone`，别在无 Kero 环境跑 |
+
+没有 Kero 时，`send` 仍会落盘，只是提示 `peer is gone — not pushed`，对端下次
+`inbox --ack` 依旧能读到。
+
+## 协议与边界
+
+见 `AGENTS.md`：只在 `idle` 唤醒（`waiting` 是它在等人，打字会答掉弹窗）、投递≠处理、
+`spawn` 只等到待命轮结束且 `--task` 走邮件、`close` 拒绝关自己的 pane、worktree/分支默认保留。
+
+## 安装 skill
+
+```bash
+./install.sh          # 复制 skill/SKILL.md 到 ~/.agents/skills/agent-peers/
+```
+
+MIT。

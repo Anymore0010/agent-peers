@@ -1,0 +1,50 @@
+---
+name: agent-peers
+description: Coordinate multiple omp agent sessions through Kero — spawn peers in their own panes or git worktrees, send them durable audited mail, wake them, collect threaded replies, and close them. Use when a task splits into parallel slices, when another running session must be asked something, or when work needs an auditable trail. Root D:/Projects/agent-peers.
+---
+
+# Agents — 多会话协作
+
+根目录 `D:/Projects/agent-peers`；CLI 是 `bash /d/Projects/agent-peers/bin/agents`（下文记作 `$A`，
+若已把 `/d/Projects/agent-peers/bin` 加进 PATH 就是 `agents`）。完整协议见
+`D:/Projects/agent-peers/AGENTS.md`，动手前先读它。
+
+## 什么时候用
+
+- 任务能切成 N 个**独立**切片（N≥2），每片都是一个完整 turn 以上的活 → `spawn` 并行。
+- 需要另一个已在跑的会话（别的项目里的 omp）做判断 → `send` + `reply`，别起新 peer。
+- 要改代码且可能与别人同时改同一仓库 → `spawn --worktree`，别共用工作树。
+- 只是三两条命令能查清的事（看提交、看进程）→ **不要**起 peer，自己跑更快。
+
+## 命令
+
+```bash
+A=/d/Projects/agent-peers/bin/agents
+$A init                                  # 登记当前 pane 为 orchestrator（每个会话一次）
+$A ls                                    # peers + 实时状态(working/idle/waiting/gone)
+$A spawn w1 --role "修 calc/mean.py" --dir D:/repo --worktree fix-mean --task "…"
+$A send w1 "把分页修好，回结论"            # 写邮箱 + 仅 idle 时唤醒
+$A send w1 - < brief.md                   # 长消息走 stdin
+$A inbox orchestrator --ack               # 读回执并归档
+$A reply <msg-id> "已修复，44 tests OK"    # 线程化追问/回答
+$A done w1 "摘要"                          # peer 报完成
+$A status w1 ; $A log w1
+$A close w1 [--purge]                     # 关 pane；--purge 另删 worktree+分支
+$A gc                                     # 清 pane 已死的行
+```
+
+## peer 义务（spawn 提示里已写死）
+
+1. 每轮开头 `inbox <自己名字> --ack`，有消息照做。
+2. 结束 `reply <消息id> "结论"`，再 `done <名字> "摘要"`。
+3. 只走 `agents` 命令与文件，不要 `kero send` 往别人的 pane 打字。
+
+## 必须知道的边界
+
+- 唤醒只在 `idle`：`working` 只排队；`waiting` 是它在等人（弹窗/提问），打字会答掉弹窗。
+- 投递≠处理：邮件落盘持久，但没人读就一直躺着；发给未注册名字只会警告 `queued only`。
+- spawn 只等到待命轮结束（15–50 s），`--task` 作为 `kind=task` 邮件投递，有 id、可 `reply`。
+- peer 各自绿了不代表合并后绿：合并与整体验证是 orchestrator 的活。
+- `close` 会拒绝关自己的 `$KERO_PANE`（防呆），真要关加 `--force`。
+- kero 不删 worktree/分支（可复用）；要清理用 `close --purge`。
+- 每个常驻 peer 每轮都烧 token，任务完就 `close`。

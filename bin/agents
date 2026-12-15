@@ -1,0 +1,457 @@
+#!/usr/bin/env bash
+# agents — peer coordination for omp sessions driven through Kero.
+# Root: $AGENTS_ROOT, default D:/Projects/agent-peers
+# Zero dependencies beyond bash + coreutils + kero (no jq, no node).
+set -u
+
+ROOT="${AGENTS_ROOT:-D:/Projects/agent-peers}"
+ROOT="${ROOT//\\//}"
+ROOT="${ROOT%/}"
+BIN="$ROOT/bin"
+REG="$ROOT/peers.tsv"
+MAIL="$ROOT/mail"
+LOGS="$ROOT/logs"
+STATE="$ROOT/state"
+SELF_BIN="$BIN/agents"
+
+warn() { printf 'agents: %s\n' "$*" >&2; }
+die()  { warn "$*"; exit 1; }
+ts()   { date '+%Y-%m-%dT%H:%M:%S'; }
+kid()  { printf '%s-%04x' "$(date '+%Y%m%dT%H%M%S')" "$((RANDOM % 65536))"; }
+
+ensure() {
+  mkdir -p "$MAIL" "$LOGS" "$STATE" "$BIN" || die "cannot create $ROOT"
+  [ -f "$REG" ] || printf 'name\trole\tpane\tpid\tcwd\tparent\tcreated\n' > "$REG"
+}
+
+# --- registry (TSV, mkdir lock) ---------------------------------------------
+lock() {
+  local d="$STATE/registry.lock" i=0
+  until mkdir "$d" 2>/dev/null; do
+    i=$((i + 1))
+    if [ "$i" -gt 600 ]; then rm -rf "$d"; i=0; fi
+    sleep 0.05 2>/dev/null || sleep 1
+  done
+}
+unlock() { rm -rf "$STATE/registry.lock"; }
+
+reg_field() { # name col
+  awk -F'\t' -v n="$1" -v c="$2" '$1==n{print $c; exit}' "$REG" 2>/dev/null
+}
+
+reg_add() { # name role pane pid cwd parent
+  local tmp
+  lock
+  tmp="$(mktemp)" || { unlock; die "mktemp failed"; }
+  awk -F'\t' -v OFS='\t' -v n="$1" 'NR>1 && $1!=n' "$REG" > "$tmp" 2>/dev/null
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$6" "$(ts)" >> "$tmp"
+  { head -1 "$REG"; cat "$tmp"; } > "$REG.new" && mv "$REG.new" "$REG"
+  rm -f "$tmp"
+  unlock
+}
+
+reg_del() { # name
+  local tmp
+  lock
+  tmp="$(mktemp)" || { unlock; die "mktemp failed"; }
+  awk -F'\t' -v OFS='\t' -v n="$1" 'NR==1 || $1!=n' "$REG" > "$tmp" 2>/dev/null
+  mv "$tmp" "$REG"
+  unlock
+}
+
+# --- kero helpers -----------------------------------------------------------
+pane_status() { # pane -> working|waiting|idle|error|exited|gone|unknown
+  local out
+  out="$(kero status "$1" --json 2>/dev/null)" || { printf 'gone'; return 0; }
+  printf '%s' "$out" | sed -n 's/.*"status": *"\([^"]*\)".*/\1/p' | head -1
+}
+
+pane_pid() { # pane -> pid
+  kero status "$1" --json 2>/dev/null | sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' | head -1
+}
+
+pane_dir() { # pane -> its real directory (a worktree differs from the requested dir)
+  kero status "$1" --json 2>/dev/null | sed -n 's/.*"dir": *"\(.*\)".*/\1/p' | head -1 \
+    | awk '{ gsub(/\\\\/, "/"); gsub(/\\/, "/"); print }'
+}
+
+pane_of() { # name or pane-id -> pane id
+  local p
+  p="$(reg_field "$1" 3)"
+  if [ -n "$p" ]; then printf '%s' "$p"; return 0; fi
+  if kero status "$1" --json >/dev/null 2>&1; then printf '%s' "$1"; return 0; fi
+  return 1
+}
+
+windir() { # /c/foo -> C:/foo (kero takes Windows paths)
+  case "$1" in
+    /[a-zA-Z]/*) printf '%s:/%s' "$(printf '%s' "${1:1:1}" | tr 'a-z' 'A-Z')" "${1:3}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+whoami_name() {
+  if [ -n "${AGENTS_NAME:-}" ]; then printf '%s' "$AGENTS_NAME"; return 0; fi
+  local p="${KERO_PANE:-}" n=""
+  if [ -n "$p" ] && [ -f "$REG" ]; then
+    n="$(awk -F'\t' -v p="$p" '$3==p{print $1; exit}' "$REG" 2>/dev/null)"
+  fi
+  if [ -n "$n" ]; then printf '%s' "$n"; else printf 'orchestrator'; fi
+}
+
+# --- messages ---------------------------------------------------------------
+find_msg() { # id -> path
+  grep -l "^id: $1\$" "$MAIL"/*/*.msg "$MAIL"/*/.read/*.msg 2>/dev/null | head -1
+}
+
+push_wake() { # pane name id
+  local pane="$1" name="$2" id="$3" st
+  st="$(pane_status "$pane")"
+  case "$st" in
+    idle)
+      if kero send "$pane" "新消息 $id — 运行：$SELF_BIN inbox $name --ack" --enter >/dev/null 2>&1; then
+        printf 'agents: pushed %s to %s\n' "$id" "$name" >&2
+      else
+        printf 'agents: push failed; mail %s waits in %s/mail/%s\n' "$id" "$ROOT" "$name" >&2
+      fi
+      ;;
+    waiting)
+      # a waiting pane is mid-prompt (question/approval): typing would answer it, not deliver
+      printf 'agents: peer %s needs the user (waiting) — not pushed; mail %s waits in %s/mail/%s\n' \
+        "$name" "$id" "$ROOT" "$name" >&2 ;;
+    *) printf 'agents: peer %s is %s — not pushed; mail %s waits in %s/mail/%s\n' \
+         "$name" "$st" "$id" "$ROOT" "$name" >&2 ;;
+  esac
+}
+
+do_send() { # from to kind reply_to body push
+  local from="$1" to="$2" kind="$3" rto="$4" body="$5" push="${6:-1}" id f pane
+  [ -n "$to" ] || die "no recipient"
+  [ -n "$from" ] || from="$(whoami_name)"
+  [ -n "$body" ] || die "empty message"
+  id="$(kid)"
+  mkdir -p "$MAIL/$to" || die "cannot create $MAIL/$to"
+  f="$MAIL/$to/$id.msg"
+  {
+    printf 'id: %s\nfrom: %s\nto: %s\nkind: %s\nreply-to: %s\ncreated: %s\n---\n' \
+      "$id" "$from" "$to" "$kind" "$rto" "$(ts)"
+    printf '%s\n' "$body"
+  } > "$f"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(ts)" "$from" "$to" "$kind" "$id" >> "$LOGS/all.log"
+  printf '%s\n' "$id"
+  if [ "$push" = 1 ]; then
+    if pane="$(pane_of "$to")"; then
+      push_wake "$pane" "$to" "$id"
+    else
+      printf 'agents: %s is not registered and no live pane answers — mail %s is queued only\n' \
+        "$to" "$id" >&2
+    fi
+  fi
+}
+
+# --- commands ---------------------------------------------------------------
+cmd_init() {
+  ensure
+  local self pane
+  self="$(whoami_name)"
+  pane="${KERO_PANE:-}"
+  if [ -n "$pane" ]; then
+    reg_add "$self" "orchestrator" "$pane" "$(pane_pid "$pane")" "$(windir "$PWD")" "-"
+  fi
+  printf 'root   %s\nself   %s\npane   %s\n' "$ROOT" "$self" "${pane:--}"
+}
+
+cmd_ls() {
+  ensure
+  printf '%-16s %-8s %-9s %-8s %-34s %s\n' NAME STATUS PANE PID DIR ROLE
+  local n role pane pid cwd parent created st
+  while IFS=$'\t' read -r n role pane pid cwd parent created; do
+    [ -n "$n" ] || continue
+    st="$(pane_status "$pane")"
+    printf '%-16s %-8s %-9s %-8s %-34s %s\n' "$n" "$st" "$pane" "$pid" "$cwd" "$role"
+  done < <(tail -n +2 "$REG")
+}
+
+cmd_status() {
+  ensure
+  local name="${1:-}"; [ -n "$name" ] || die "usage: agents status <name>"
+  local pane st pid
+  pane="$(pane_of "$name")" || die "no peer $name"
+  st="$(pane_status "$pane")"; pid="$(pane_pid "$pane")"
+  printf 'name\t%s\npane\t%s\nstatus\t%s\npid\t%s\nrole\t%s\ncwd\t%s\nparent\t%s\n' \
+    "$name" "$pane" "$st" "$pid" "$(reg_field "$name" 2)" "$(reg_field "$name" 5)" "$(reg_field "$name" 6)"
+}
+
+cmd_register() {
+  ensure
+  local name="${1:-}"; [ -n "$name" ] && shift || die "usage: agents register <name> --pane <id> [--role R]"
+  local role="peer" pane="" pid="" cwd="$PWD" parent="orchestrator"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --role) role="$2"; shift 2 ;;
+      --pane) pane="$2"; shift 2 ;;
+      --pid) pid="$2"; shift 2 ;;
+      --cwd) cwd="$2"; shift 2 ;;
+      --parent) parent="$2"; shift 2 ;;
+      *) die "unknown flag: $1" ;;
+    esac
+  done
+  [ -n "$pane" ] || die "--pane is required"
+  [ -n "$pid" ] || pid="$(pane_pid "$pane")"
+  reg_add "$name" "$role" "$pane" "$pid" "$(windir "$cwd")" "$parent"
+  printf 'registered %s (%s) pane %s\n' "$name" "$role" "$pane"
+}
+
+bootstrap() { # name role parent task
+  cat <<EOF
+你叫 $1，是协作网络里的一个 peer；父级是 $3。角色：$2
+协作根目录 $ROOT（协议见 $ROOT/AGENTS.md），命令行工具 $SELF_BIN（用 bash 运行）。
+规则：
+1. 每轮开始先运行 $SELF_BIN inbox $1 --ack ；有消息就照消息做。
+2. 做完了运行 $SELF_BIN reply <消息id> "结论" ；然后 $SELF_BIN done $1 "一句话摘要"。
+3. 只通过 agents 命令和文件通信，不要用 kero send 往别人的 pane 打字。
+4. 现在没有任务：等父级派活。若 inbox 为空，运行 $SELF_BIN send $3 --as $1 "READY 待命" 然后停下等待。
+EOF
+}
+
+cmd_spawn() {
+  ensure
+  local name="${1:-}"; [ -n "$name" ] && shift || die "usage: agents spawn <name> --role R [--dir D] [--task T]"
+  local role="peer" dir="$PWD" worktree="" model="" task="" parent mode="split"
+  parent="$(whoami_name)"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --role) role="$2"; shift 2 ;;
+      --dir) dir="$2"; shift 2 ;;
+      --worktree) worktree="$2"; shift 2 ;;
+      --model) model="$2"; shift 2 ;;
+      --task) task="$2"; shift 2 ;;
+      --parent) parent="$2"; shift 2 ;;
+      --session) mode="session"; shift ;;
+      *) die "unknown flag: $1" ;;
+    esac
+  done
+  local d prompt pane pid
+  d="$(windir "$dir")"
+  prompt="$(bootstrap "$name" "$role" "$parent" "$task")"
+  local -a marg=()
+  [ -n "$model" ] && marg=(--model "$model")
+  if [ -n "$worktree" ]; then
+    pane="$(kero new --worktree "$worktree" -d "$d" -n "$name" -- omp "${marg[@]}" "$prompt")" \
+      || die "kero new failed"
+  elif [ "$mode" = session ]; then
+    pane="$(kero new -d "$d" -n "$name" -- omp "${marg[@]}" "$prompt")" || die "kero new failed"
+  else
+    pane="$(kero split --down -d "$d" -- omp "${marg[@]}" "$prompt")" || die "kero split failed"
+  fi
+  pane="$(printf '%s' "$pane" | head -1 | tr -d '\r')"
+  [ -n "$pane" ] || die "no pane id returned"
+  printf 'pane %s starting; waiting for its first turn to finish\n' "$pane" >&2
+  # a fresh pane is "idle" before omp loads: wait for the agent session, then for its turn
+  local i=0
+  while [ "$i" -lt 240 ]; do
+    kero status "$pane" --json 2>/dev/null | grep -q '"agentSession"' && break
+    sleep 0.5 2>/dev/null || sleep 1
+    i=$((i + 1))
+  done
+  kero wait "$pane" --timeout 300s >/dev/null 2>&1 || warn "peer $name still working"
+  pid="$(pane_pid "$pane")"
+  local realdir; realdir="$(pane_dir "$pane")"
+  [ -n "$realdir" ] || realdir="$d"
+  reg_add "$name" "$role" "$pane" "$pid" "$realdir" "$parent"
+  printf 'spawned %s\tpane %s\tpid %s\tstatus %s\n' "$name" "$pane" "$pid" "$(pane_status "$pane")"
+  # the task goes through the mailbox like any other message: audited, has an id, repliable
+  if [ -n "$task" ]; then
+    local tid st i=0
+    tid="$(do_send "$parent" "$name" "task" "-" "$task" 0)"
+    while [ "$i" -lt 60 ]; do
+      st="$(pane_status "$pane")"
+      [ "$st" = idle ] && break
+      sleep 2 2>/dev/null || sleep 1
+      i=$((i + 1))
+    done
+    push_wake "$pane" "$name" "$tid" || true
+    printf 'task %s -> %s\n' "$tid" "$name"
+  fi
+}
+
+cmd_send() {
+  ensure
+  local to="${1:-}"; [ -n "$to" ] && shift || die "usage: agents send <peer> <text…> [--kind task] [--no-push] [--as NAME]"
+  local kind="note" rto="-" push=1 from="" body="" stdin=0
+  local -a text=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --kind) kind="$2"; shift 2 ;;
+      --reply-to) rto="$2"; shift 2 ;;
+      --no-push) push=0; shift ;;
+      --as) from="$2"; shift 2 ;;
+      -) stdin=1; shift ;;
+      --) shift; text+=("$@"); break ;;
+      *) text+=("$1"); shift ;;
+    esac
+  done
+  body="${text[*]-}"
+  [ "$stdin" = 1 ] && body="$(cat)"
+  [ -n "$from" ] || from="$(whoami_name)"
+  do_send "$from" "$to" "$kind" "$rto" "$body" "$push" >/dev/null
+  printf 'sent %s -> %s\n' "$kind" "$to"
+}
+
+cmd_reply() {
+  ensure
+  local id="${1:-}"; [ -n "$id" ] && shift || die "usage: agents reply <message-id> <text…>"
+  local f from to body="$*"
+  f="$(find_msg "$id")"
+  [ -n "$f" ] || die "no message $id"
+  to="$(sed -n 's/^from: //p' "$f" | head -1 | tr -d '\r')"
+  from="$(sed -n 's/^to: //p' "$f" | head -1 | tr -d '\r')"
+  [ -n "$to" ] || die "message $id has no sender"
+  do_send "$from" "$to" "answer" "$id" "$body" 1 >/dev/null
+  printf 'replied to %s\n' "$to"
+}
+
+cmd_done() {
+  ensure
+  local name="${1:-}"; [ -n "$name" ] && shift || die "usage: agents done <peer> <summary…>"
+  local parent body="$*"
+  parent="$(reg_field "$name" 6)"
+  [ -n "$parent" ] || parent="orchestrator"
+  [ -n "$body" ] || body="$name finished"
+  do_send "$name" "$parent" "done" "-" "$body" 1 >/dev/null
+  printf 'done reported to %s\n' "$parent"
+}
+
+cmd_inbox() {
+  ensure
+  local me="${1:-}"; [ -n "$me" ] && shift || die "usage: agents inbox <peer> [--ack]"
+  local ack=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --ack) ack=1; shift ;;
+      *) die "unknown flag: $1" ;;
+    esac
+  done
+  local d="$MAIL/$me" f n=0
+  if [ -d "$d" ]; then
+    for f in "$d"/*.msg; do
+      [ -e "$f" ] || continue
+      n=$((n + 1))
+      printf '=== %s ===\n' "$(basename "$f" .msg)"
+      cat "$f"
+      printf '\n'
+      if [ "$ack" = 1 ]; then mkdir -p "$d/.read"; mv "$f" "$d/.read/"; fi
+    done
+  fi
+  [ "$n" -eq 0 ] && printf 'no unread messages for %s\n' "$me"
+  return 0
+}
+
+cmd_close() {
+  ensure
+  local name="${1:-}"; [ -n "$name" ] && shift || die "usage: agents close <peer> [--purge]"
+  local purge=0 force=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --purge) purge=1; shift ;;
+      --force) force=1; shift ;;
+      *) die "unknown flag: $1" ;;
+    esac
+  done
+  local pane cwd repo br
+  pane="$(reg_field "$name" 3)"
+  cwd="$(reg_field "$name" 5)"
+  if [ "$force" != 1 ] && [ -n "${KERO_PANE:-}" ] && [ "$pane" = "${KERO_PANE}" ]; then
+    die "$name points at your own pane ($pane); refusing to close it — use --force if you really mean it"
+  fi
+  [ -n "$pane" ] && kero close "$pane" >/dev/null 2>&1
+  reg_del "$name"
+  printf 'closed %s\n' "$name"
+  # kero leaves its worktree and branch behind; clean them on request
+  case "$cwd" in
+    */.kero/worktrees/*)
+      repo="${cwd%%/.kero/worktrees/*}"
+      br="${cwd##*/}"
+      if [ "$purge" = 1 ]; then
+        if git -C "$repo" worktree remove --force "$cwd" >/dev/null 2>&1; then
+          printf 'removed worktree %s\n' "$cwd"
+        elif [ -d "$cwd" ]; then
+          printf 'agents: worktree unregistered, directory still held: %s (delete it once its process exits)\n' "$cwd" >&2
+        else
+          printf 'agents: could not remove worktree %s\n' "$cwd" >&2
+        fi
+        git -C "$repo" branch -D "$br" >/dev/null 2>&1 && printf 'deleted branch %s\n' "$br"
+      else
+        printf 'note: worktree %s (branch %s) left behind; reuse it with `agents spawn %s --dir %s` or remove it with `agents close <peer> --purge`\n' \
+          "$cwd" "$br" "$name" "$repo" >&2
+        printf 'note: to drop it now: git -C %s worktree remove --force %s && git -C %s branch -D %s\n' \
+          "$repo" "$cwd" "$repo" "$br" >&2
+      fi
+      ;;
+  esac
+}
+
+cmd_gc() {
+  ensure
+  local n role pane pid cwd parent created st
+  while IFS=$'\t' read -r n role pane pid cwd parent created; do
+    [ -n "$n" ] || continue
+    st="$(pane_status "$pane")"
+    case "$st" in
+      gone|exited) printf 'drop %s (%s)\n' "$n" "$st"; reg_del "$n" ;;
+    esac
+  done < <(tail -n +2 "$REG")
+}
+
+cmd_log() {
+  ensure
+  local who="${1:-}"
+  if [ -n "$who" ]; then
+    awk -F'\t' -v w="$who" '$2==w || $3==w' "$LOGS/all.log" 2>/dev/null | tail -40
+  else
+    tail -40 "$LOGS/all.log" 2>/dev/null
+  fi
+}
+
+usage() {
+  cat <<'EOF'
+agents — coordinate omp peer sessions through Kero (root: D:/Projects/agent-peers)
+
+  agents init                                   create tree, register this pane as orchestrator
+  agents ls                                     peers + live status
+  agents status <peer>                          one peer's live state
+  agents spawn <name> --role R [--dir D] [--task T] [--model M] [--worktree BR] [--session]
+                                                start an omp peer in a Kero pane and register it
+  agents register <name> --pane <pane> [--role R] [--parent P]
+                                                adopt an already running pane
+  agents send <peer> <text…> [--kind task|note|question] [--no-push] [--as NAME]
+                                                write to its mailbox and wake it; "-" reads stdin
+  agents reply <message-id> <text…>             answer a message (sender comes from the file)
+  agents done <peer> <summary…>                 report finished to the peer's parent
+  agents inbox <peer> [--ack]                   print unread mail; --ack moves it to .read/
+  agents close <peer>                           close its pane and unregister
+  agents gc                                     drop peers whose pane is gone
+  agents log [peer]                             last 40 log lines
+
+env: AGENTS_ROOT (default D:/Projects/agent-peers), AGENTS_NAME, KERO_PANE
+EOF
+}
+
+ensure
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+case "$cmd" in
+  init)     cmd_init ;;
+  ls)       cmd_ls ;;
+  status)   cmd_status "$@" ;;
+  register) cmd_register "$@" ;;
+  spawn)    cmd_spawn "$@" ;;
+  send)     cmd_send "$@" ;;
+  reply)    cmd_reply "$@" ;;
+  done)     cmd_done "$@" ;;
+  inbox)    cmd_inbox "$@" ;;
+  close)    cmd_close "$@" ;;
+  gc)       cmd_gc ;;
+  log)      cmd_log "$@" ;;
+  ""|-h|--help|help) usage ;;
+  *)        die "unknown command: $cmd (agents help)" ;;
+esac

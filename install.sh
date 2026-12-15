@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Install the agent-peers skill for omp (and any harness that reads ~/.agents/skills).
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+home="${HOME:-${USERPROFILE:-}}"
+[ -n "$home" ] || { echo "cannot resolve home; set AGENTS_SKILL_DIR" >&2; exit 1; }
+dest="${AGENTS_SKILL_DIR:-$home/.agents/skills/agent-peers}"
+mkdir -p "$dest"
+cp "$here/skill/SKILL.md" "$dest/SKILL.md"
+printf 'skill  %s\n' "$dest/SKILL.md"
+printf 'cli    %s\n' "$here/bin/agents"
+printf 'hint   export PATH="%s/bin:$PATH"   # then just: agents ls\n' "$here"
