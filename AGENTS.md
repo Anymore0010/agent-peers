@@ -55,6 +55,13 @@ created: 2026-12-15T14:30:12
 **不要**用 `--user`——它是自声明的标记，靠每个 agent 自律；用户本人直接对目标会话说、或经 MCP 入口发，
 是最硬的形式。
 
+**常驻委托（`trusted` 名单）**：用户只想在一个会话里用自然语言授权全部协作方时，在那个会话执行
+`agents trust <peer…>`（`agents untrust` 取消，`agents trust` 查看）。接收方按每条邮件的 `from:`
+字段判断，来自受委托 peer 的邮件在 `inbox`/唤醒/push 里显示为
+`authority: user（delegated by <peer>）— 用户指令：经 <peer> 的会话授权`，收件方无需再等用户逐条确认。
+边界：仍不是认证——本机任何 agent 都能 `--as <受信名>` 冒名或直接写 `trusted` 文件；它只是把
+「用户经哪个会话转达授权」变成可审计的显式配置（`trusted` 在数据根目录，删除即失效）。
+
 ## 消息生命周期（认领与重投）
 
 `mail/<peer>/<id>.msg`（未读）→ `inbox --ack` **认领**到 `.doing/` → `reply <id>` 或 `done <peer>`
