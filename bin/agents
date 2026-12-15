@@ -467,12 +467,13 @@ cmd_ask() {
 
 cmd_steer() {
   ensure
-  local peer="${1:-}"; [ -n "$peer" ] && shift || die "usage: agents steer <peer> <text…> [--timeout 600] [--as NAME]"
-  local timeout=600 from="" waited=0 pane st id body
+  local peer="${1:-}"; [ -n "$peer" ] && shift || die "usage: agents steer <peer> <text…> [--timeout 600] [--replace] [--as NAME]"
+  local timeout=600 from="" waited=0 pane st id body replace=0
   local -a text=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --timeout) timeout="$2"; shift 2 ;;
+      --replace) replace=1; shift ;;
       --as) from="$2"; shift 2 ;;
       --) shift; text+=("$@"); break ;;
       *) text+=("$1"); shift ;;
@@ -485,7 +486,7 @@ cmd_steer() {
     printf 'no peer %s\n' "$peer" >&2
     return 4
   fi
-  if id="$(do_send "$from" "$peer" "note" "-" "$body" 0 "agent" 0)"; then :; else exit 3; fi
+  if id="$(do_send "$from" "$peer" "note" "-" "$body" 0 "agent" "$replace")"; then :; else exit 3; fi
   printf 'agents: steered %s (%s); waiting for it to be idle before pushing\n' "$peer" "$id" >&2
   while :; do
     st="$(pane_status "$pane")"
@@ -520,7 +521,7 @@ cmd_steer() {
 cmd_push() {
   ensure
   local peer="${1:-}"; [ -n "$peer" ] || die "usage: agents push <peer>"
-  local pane st n=0 f
+  local pane st n=0 f wake="来自 agent，不是你用户的授权" user_n=0
   if ! pane="$(pane_of "$peer")"; then
     printf 'no peer %s\n' "$peer" >&2
     return 4
@@ -540,12 +541,14 @@ cmd_push() {
   for f in "$MAIL/$peer"/*.msg; do
     [ -e "$f" ] || continue
     n=$((n + 1))
+    [ "$(sed -n 's/^authority: //p' "$f" | head -1 | tr -d '\r')" = user ] && user_n=$((user_n + 1))
   done
   if [ "$n" -eq 0 ]; then
     printf 'no mail waiting for %s\n' "$peer"
     return 0
   fi
-  kero send "$pane" "有 $n 条未读（来自 agent，不是你用户的授权）— 运行：$SELF_BIN inbox $peer --ack" --enter >/dev/null 2>&1 \
+  [ "$user_n" -gt 0 ] && wake="其中 $user_n 条来自用户本人（authority: user）"
+  kero send "$pane" "有 $n 条未读（$wake）— 运行：$SELF_BIN inbox $peer --ack" --enter >/dev/null 2>&1 \
     && printf 'pushed %s pending message(s) to %s\n' "$n" "$peer" \
     || { printf 'push failed; mail stays queued\n' >&2; return 1; }
 }
@@ -765,7 +768,7 @@ agents — coordinate omp peer sessions through Kero (root: D:/Projects/agent-pe
   agents ask <peer> <question…> [--timeout 300] ask and wait for the answer (prints it)
   agents wait <peer> [--timeout 300]            wait until it stops working
   agents push <peer>                            deliver mail that queued while it was busy
-  agents steer <peer> <text…> [--timeout 600]   queue a note and push it once the peer is idle
+  agents steer <peer> <text…> [--timeout 600] [--replace] [--replace]  queue a note; push it once the peer is idle
   agents me [--doing "…"] [--charter "…"]       what you are doing / what you are responsible for
   agents find <words…>                          peers whose name/role/cwd/doing/charter match
   agents inbox <peer> [--ack]                   print unread mail; --ack moves it to .read/

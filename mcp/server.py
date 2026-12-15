@@ -93,8 +93,9 @@ def tool_specs():
              ["peer", "question"]),
         spec("peers_steer",
              "Queue a note for a busy peer and push it once the peer is idle (never injects into a running turn). "
-             "Blocks until pushed, timeout, or the peer needs the user.",
-             {"peer": {"type": "string"}, "text": {"type": "string"}, "timeout": {"type": "number"}},
+             "Blocks until pushed, timeout, or the peer needs the user. replace=true supersedes an unread note of yours.",
+             {"peer": {"type": "string"}, "text": {"type": "string"}, "timeout": {"type": "number"},
+              "replace": {"type": "boolean"}},
              ["peer", "text"]),
         spec("peers_push", "Deliver mail that queued while a peer was busy (only when the peer is idle now).",
              {"peer": {"type": "string"}}, ["peer"]),
@@ -140,6 +141,8 @@ def call_tool(name, args):
         argv = ["steer", a["peer"], "--as", caller]
         if a.get("timeout") is not None:
             argv += ["--timeout", str(int(a["timeout"]))]
+        if a.get("replace"):
+            argv.append("--replace")
         argv += ["--", a["text"]]
     elif name == "peers_push":
         argv = ["push", a["peer"]]
