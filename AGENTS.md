@@ -20,6 +20,7 @@ D:/Projects/agent-peers/
 | `bin/agents send/inbox/reply/done` | 持久、可审计、跨机器（换 root 即可） | 所有 peer 与 orchestrator |
 | `kero send <pane> … --enter` | 唤醒：把「你有新消息」打进对端 TUI | CLI 自动做，**仅在 peer `idle` 时** |
 | `write agent://<pid>` | 本机 in-harness 直推，秒级打断 | orchestrator 可选用，做加急 |
+| `mcp/server.py` | 桌面 App / 外部宿主的 MCP 入口；经此发出的一律 `authority: user` | 用户 |
 | `kero read/wait/status` | 兜底验证对端真实进度 | orchestrator |
 
 投递 ≠ 处理：邮件落盘即持久，但 peer 只有在下一次 `inbox` 时才看见。所以**唤醒是必要的**，
@@ -63,6 +64,7 @@ $A send worker-1 "改方向：先别动分页" --replace         # 顶掉你还�
 $A ask worker-1 "这个 API 的默认超时是多少？" --timeout 120   # 阻塞等答复并打印
 $A wait worker-1 --timeout 300                         # idle=0 waiting=5 gone=6 超时=124
 $A push worker-1                                       # 它忙完后再投递排队邮件
+$A steer worker-1 "备注：先别动 staging" --timeout 600   # 排队 + 等 idle 自动投递（不注入运行中的 turn）
 $A me --doing "在跑 44 个测试" --charter "维护 parser 与测试"   # 别人靠这个找你
 $A find parser                                         # 按 name/role/cwd/doing/charter 搜
 $A doctor                                              # kero/CLI/注册表/安装自检

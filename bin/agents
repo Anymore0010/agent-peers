@@ -323,7 +323,7 @@ EOF
 cmd_spawn() {
   ensure
   local name="${1:-}"; [ -n "$name" ] && shift || die "usage: agents spawn <name> --role R [--dir D] [--task T]"
-  local role="peer" dir="$PWD" worktree="" model="" task="" parent mode="split"
+  local role="peer" dir="$PWD" worktree="" model="" task="" parent mode="split" task_auth="agent"
   parent="$(whoami_name)"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -332,6 +332,7 @@ cmd_spawn() {
       --worktree) worktree="$2"; shift 2 ;;
       --model) model="$2"; shift 2 ;;
       --task) task="$2"; shift 2 ;;
+      --user) task_auth="user"; shift ;;
       --parent) parent="$2"; shift 2 ;;
       --session) mode="session"; shift ;;
       *) die "unknown flag: $1" ;;
@@ -370,7 +371,7 @@ cmd_spawn() {
   if [ -n "$task" ]; then
     local tid st i=0
     # a re-spawned name may still hold an old unread task: supersede it, and never continue with an empty id
-    if tid="$(do_send "$parent" "$name" "task" "-" "$task" 0 "agent" 1)"; then :; else
+    if tid="$(do_send "$parent" "$name" "task" "-" "$task" 0 "$task_auth" 1)"; then :; else
       die "could not queue the task for $name"
     fi
     while [ "$i" -lt 60 ]; do
@@ -462,6 +463,58 @@ cmd_ask() {
   done
   printf 'agents: no answer within %ss; it will land in %s/mail/%s\n' "$timeout" "$ROOT" "$from" >&2
   return 124
+}
+
+cmd_steer() {
+  ensure
+  local peer="${1:-}"; [ -n "$peer" ] && shift || die "usage: agents steer <peer> <text…> [--timeout 600] [--as NAME]"
+  local timeout=600 from="" waited=0 pane st id body
+  local -a text=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --timeout) timeout="$2"; shift 2 ;;
+      --as) from="$2"; shift 2 ;;
+      --) shift; text+=("$@"); break ;;
+      *) text+=("$1"); shift ;;
+    esac
+  done
+  body="${text[*]-}"
+  [ -n "$body" ] || die "empty steer"
+  [ -n "$from" ] || from="$(whoami_name)"
+  if ! pane="$(pane_of "$peer")"; then
+    printf 'no peer %s\n' "$peer" >&2
+    return 4
+  fi
+  if id="$(do_send "$from" "$peer" "note" "-" "$body" 0 "agent" 0)"; then :; else exit 3; fi
+  printf 'agents: steered %s (%s); waiting for it to be idle before pushing\n' "$peer" "$id" >&2
+  while :; do
+    st="$(pane_status "$pane")"
+    case "$st" in
+      idle)
+        if [ ! -e "$MAIL/$peer/$id.msg" ]; then
+          printf 'steered %s -> %s (already consumed by the peer, no wake needed)\n' "$peer" "$id"
+          return 0
+        fi
+        push_wake "$pane" "$peer" "$id" agent
+        printf 'steered %s -> %s (%s)\n' "$peer" "$id"
+        return 0
+        ;;
+      waiting)
+        printf 'peer %s is waiting on the user; note %s stays queued\n' "$peer" "$id" >&2
+        return 5
+        ;;
+      gone|exited)
+        printf 'peer %s is %s; note %s stays queued\n' "$peer" "$st" "$id" >&2
+        return 6
+        ;;
+    esac
+    [ "$waited" -ge "$timeout" ] && {
+      printf 'timeout after %ss; note %s stays queued\n' "$timeout" "$id" >&2
+      return 124
+    }
+    sleep 2 2>/dev/null || sleep 1
+    waited=$((waited + 2))
+  done
 }
 
 cmd_push() {
@@ -706,11 +759,13 @@ agents — coordinate omp peer sessions through Kero (root: D:/Projects/agent-pe
                                                 adopt an already running pane
   agents send <peer> <text…> [--kind task|note|question] [--no-push] [--as NAME]
                                                 write to its mailbox and wake it; "-" reads stdin
+                                                (spawn --task with --user marks that task as the user's)
   agents reply <message-id> <text…>             answer a message (sender comes from the file)
   agents done <peer> <summary…>                 report finished to the peer's parent
   agents ask <peer> <question…> [--timeout 300] ask and wait for the answer (prints it)
   agents wait <peer> [--timeout 300]            wait until it stops working
   agents push <peer>                            deliver mail that queued while it was busy
+  agents steer <peer> <text…> [--timeout 600]   queue a note and push it once the peer is idle
   agents me [--doing "…"] [--charter "…"]       what you are doing / what you are responsible for
   agents find <words…>                          peers whose name/role/cwd/doing/charter match
   agents inbox <peer> [--ack]                   print unread mail; --ack moves it to .read/
@@ -743,6 +798,7 @@ case "$cmd" in
   ask)      cmd_ask "$@" ;;
   wait)     cmd_wait "$@" ;;
   push)     cmd_push "$@" ;;
+  steer)    cmd_steer "$@" ;;
   me)       cmd_me "$@" ;;
   find)     cmd_find "$@" ;;
   inbox)    cmd_inbox "$@" ;;

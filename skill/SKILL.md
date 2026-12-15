@@ -27,6 +27,7 @@ $A send w1 "把分页修好，回结论"            # 写邮箱 + 仅 idle 时�
 $A send w1 "改方向：先别动分页" --replace  # 顶掉它还没读的旧消息（单槽投递）
 $A send w1 - < brief.md                   # 长消息走 stdin
 $A ask w1 "默认超时多少？" --timeout 120   # 阻塞等答复并打印
+$A steer w1 "备注：别动 staging" --timeout 600  # 排队，等它 idle 再投递
 $A wait w1 --timeout 300                  # 0 idle · 5 它在等用户 · 6 pane 亡 · 124 超时
 $A push w1                                # 它忙完后再补投排队邮件
 $A inbox orchestrator --ack               # 读回执并归档

@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""agent-peers MCP entry (stdio, JSON-RPC 2.0, newline-delimited).
+
+External MCP clients (Claude Desktop, ChatGPT, ...) drive the `agents` CLI:
+list/find peers, send/ask/steer, read inbox, spawn/close.
+
+Everything sent through this entry carries authority: user — the caller is the
+user at their own machine, not another agent (see AGENTS.md). The sender name
+is derived from the client's clientInfo.name and doubles as this caller's
+mailbox, so peers' answers land in `peers_inbox` with no extra flags.
+
+Run:  python mcp/server.py          (spawned by an MCP client over stdio)
+Check: python mcp/selftest.py       (initialize + tools/list + one tool call)
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = os.environ.get("AGENTS_ROOT", "D:/Projects/agent-peers").replace("\\", "/").rstrip("/")
+CLI = os.environ.get("AGENTS_BIN") or f"{ROOT}/bin/agents"
+SERVER_VERSION = "0.3.0"
+
+
+def _bash():
+    env = os.environ.get("AGENTS_BASH")
+    if env:
+        return env
+    candidates = [
+        "C:/Program Files/Git/bin/bash.exe",
+        "C:/Program Files/Git/usr/bin/bash.exe",
+        shutil.which("bash") or "",
+        "/bin/bash",
+        "/usr/bin/bash",
+    ]
+    for candidate in candidates:
+        if candidate and os.path.exists(candidate):
+            return candidate
+    return "bash"
+
+
+BASH = _bash()
+caller = "user-mcp"
+
+
+def _sanitize(name):
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "-", (name or "").strip()).strip("-").lower()
+    return cleaned or "user-mcp"
+
+
+def run(args):
+    proc = subprocess.run(
+        [BASH, CLI, *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+
+
+def tool_specs():
+    def spec(name, description, props=None, required=None):
+        return {
+            "name": name,
+            "description": description,
+            "inputSchema": {
+                "type": "object",
+                "properties": props or {},
+                "required": required or [],
+                "additionalProperties": False,
+            },
+        }
+
+    return [
+        spec("peers_ls", "List coordinated peer sessions with live status, pane, doing and role."),
+        spec("peers_status", "One peer's live state: status, pane, cwd, doing, charter.",
+             {"peer": {"type": "string"}}, ["peer"]),
+        spec("peers_find", "Find peers by words in name, role, cwd, doing or charter.",
+             {"words": {"type": "string"}}, ["words"]),
+        spec("peers_send",
+             "Send a message to a peer's durable mailbox (pushed when the peer is idle). Messages from this entry "
+             "carry authority=user. One waiting message per sender/peer; replace=true supersedes it; kind task|note|question.",
+             {"peer": {"type": "string"}, "text": {"type": "string"},
+              "kind": {"type": "string", "enum": ["task", "note", "question"]},
+              "replace": {"type": "boolean"}}, ["peer", "text"]),
+        spec("peers_ask",
+             "Ask a peer a question and wait for its answer (blocks up to timeout seconds, default 300; exit 124 on timeout).",
+             {"peer": {"type": "string"}, "question": {"type": "string"}, "timeout": {"type": "number"}},
+             ["peer", "question"]),
+        spec("peers_steer",
+             "Queue a note for a busy peer and push it once the peer is idle (never injects into a running turn). "
+             "Blocks until pushed, timeout, or the peer needs the user.",
+             {"peer": {"type": "string"}, "text": {"type": "string"}, "timeout": {"type": "number"}},
+             ["peer", "text"]),
+        spec("peers_push", "Deliver mail that queued while a peer was busy (only when the peer is idle now).",
+             {"peer": {"type": "string"}}, ["peer"]),
+        spec("peers_inbox", "Read unread mail for a peer (default: this caller's own mailbox); ack=true archives it.",
+             {"peer": {"type": "string"}, "ack": {"type": "boolean"}}),
+        spec("peers_reply", "Reply to a message by id; the recipient comes from the message file, keeping the thread.",
+             {"message_id": {"type": "string"}, "text": {"type": "string"}}, ["message_id", "text"]),
+        spec("peers_spawn",
+             "Start a new omp peer in a Kero pane and register it; its parent is this caller, and a task is delivered "
+             "as the user's own instruction. Use worktree for repo work, session for its own session.",
+             {"name": {"type": "string"}, "role": {"type": "string"}, "dir": {"type": "string"},
+              "worktree": {"type": "string"}, "task": {"type": "string"}, "model": {"type": "string"},
+              "session": {"type": "boolean"}}, ["name", "role"]),
+        spec("peers_close", "Close a peer's pane and unregister it; purge removes its worktree and branch.",
+             {"peer": {"type": "string"}, "purge": {"type": "boolean"}}, ["peer"]),
+        spec("peers_done", "Report a peer finished to its parent.",
+             {"peer": {"type": "string"}, "summary": {"type": "string"}}, ["peer", "summary"]),
+        spec("peers_doctor", "Self-check the peer setup: kero on PATH, Kero reachable, CLI, state, registry row."),
+    ]
+
+
+def call_tool(name, args):
+    a = args or {}
+    if name == "peers_ls":
+        argv = ["ls"]
+    elif name == "peers_status":
+        argv = ["status", a["peer"]]
+    elif name == "peers_find":
+        argv = ["find", a["words"]]
+    elif name == "peers_send":
+        argv = ["send", a["peer"], "--as", caller, "--user"]
+        if a.get("kind"):
+            argv += ["--kind", a["kind"]]
+        if a.get("replace"):
+            argv.append("--replace")
+        argv += ["--", a["text"]]
+    elif name == "peers_ask":
+        argv = ["ask", a["peer"], "--as", caller]
+        if a.get("timeout") is not None:
+            argv += ["--timeout", str(int(a["timeout"]))]
+        argv += ["--", a["question"]]
+    elif name == "peers_steer":
+        argv = ["steer", a["peer"], "--as", caller]
+        if a.get("timeout") is not None:
+            argv += ["--timeout", str(int(a["timeout"]))]
+        argv += ["--", a["text"]]
+    elif name == "peers_push":
+        argv = ["push", a["peer"]]
+    elif name == "peers_inbox":
+        argv = ["inbox", a.get("peer") or caller]
+        if a.get("ack"):
+            argv.append("--ack")
+    elif name == "peers_reply":
+        argv = ["reply", a["message_id"], a["text"]]
+    elif name == "peers_spawn":
+        argv = ["spawn", a["name"], "--role", a["role"], "--parent", caller, "--user"]
+        if a.get("dir"):
+            argv += ["--dir", a["dir"]]
+        if a.get("worktree"):
+            argv += ["--worktree", a["worktree"]]
+        if a.get("task"):
+            argv += ["--task", a["task"]]
+        if a.get("model"):
+            argv += ["--model", a["model"]]
+        if a.get("session"):
+            argv.append("--session")
+    elif name == "peers_close":
+        argv = ["close", a["peer"]]
+        if a.get("purge"):
+            argv.append("--purge")
+    elif name == "peers_done":
+        argv = ["done", a["peer"], a["summary"]]
+    elif name == "peers_doctor":
+        argv = ["doctor"]
+    else:
+        return None
+    return run(argv)
+
+
+def _send(message):
+    sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def handle(request):
+    global caller
+    method = request.get("method")
+    rid = request.get("id")
+    params = request.get("params") or {}
+
+    if method == "initialize":
+        client_name = (params.get("clientInfo") or {}).get("name") or ""
+        caller = os.environ.get("AGENTS_MCP_CALLER") or _sanitize(client_name)
+        _send({
+            "jsonrpc": "2.0",
+            "id": rid,
+            "result": {
+                "protocolVersion": params.get("protocolVersion") or "2024-11-05",
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "agent-peers", "version": SERVER_VERSION},
+            },
+        })
+    elif method == "tools/list":
+        _send({"jsonrpc": "2.0", "id": rid, "result": {"tools": tool_specs()}})
+    elif method == "tools/call":
+        name = params.get("name")
+        args = params.get("arguments") or {}
+        result = call_tool(name, args)
+        if result is None:
+            _send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": f"unknown tool: {name}"}})
+            return
+        code, out, err = result
+        text = "\n".join(part for part in (out, err) if part) or "(no output)"
+        _send({
+            "jsonrpc": "2.0",
+            "id": rid,
+            "result": {"content": [{"type": "text", "text": text}], "isError": code != 0},
+        })
+    elif method == "ping":
+        if rid is not None:
+            _send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif rid is not None:
+        _send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            request = json.loads(line)
+        except json.JSONDecodeError as exc:
+            sys.stderr.write(f"agent-peers mcp: bad json: {exc}\n")
+            continue
+        if isinstance(request, dict):
+            handle(request)
+
+
+if __name__ == "__main__":
+    main()

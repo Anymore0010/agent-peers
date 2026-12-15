@@ -26,6 +26,7 @@ $A ls                                        # working/idle/waiting/gone
 $A send w1 "把分页修好"                       # 写邮箱 + 仅 idle 时唤醒
 $A send w1 "改方向" --replace                 # 单槽：顶掉它没读的旧消息
 $A ask w1 "默认超时多少？" --timeout 120       # 阻塞等答复并打印
+$A steer w1 "备注：别动 staging" --timeout 600 # 排队等它 idle 后自动投递（不打断当前 turn）
 $A wait w1 --timeout 300                      # 0 idle · 5 等用户 · 6 pane 亡 · 124 超时
 $A push w1                                    # 忙完后补投排队邮件
 $A me --doing "在跑测试" --charter "维护 parser"
@@ -46,6 +47,20 @@ $A done w1 "摘要" ; $A close w1 --purge
 这条规则写进了 peer 的 spawn 提示，所以逆向派活也不会把同事当成用户。
 
 `$A help` 有全部命令。
+
+## MCP 入口（桌面 App / 其他宿主）
+
+`mcp/server.py` 是 stdio MCP 服务，把同一套命令暴露成工具（`peers_ls/status/find/send/ask/steer/push/inbox/reply/spawn/close/done/doctor`）。
+经由它发出的一切都带 `authority: user`——调用者是用户本人，不是同事 agent。发送者名字取自 MCP 客户端的
+`clientInfo.name`，同时就是该调用者的邮箱：peer 的答复会落在 `peers_inbox`（默认读自己的信箱）。
+
+```jsonc
+// Claude Desktop / 其他 MCP 客户端配置示例
+{ "mcpServers": { "agent-peers": { "command": "python", "args": ["D:/Projects/agent-peers/mcp/server.py"] } } }
+```
+
+自检：`python mcp/selftest.py`（握手 → tools/list → peers_ls → 一次 send 并校验 `authority: user` 与发件人）。
+环境变量：`AGENTS_MCP_CALLER` 覆盖发件人名字，`AGENTS_BIN` / `AGENTS_BASH` / `AGENTS_ROOT` 同 CLI。
 
 ## 谁能用
 
