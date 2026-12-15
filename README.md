@@ -15,7 +15,7 @@ mcp/selftest.py 自检：握手 / tools/list / peers_ls / authority
 install.sh      装 skill 到 ~/.agents/skills/agent-peers/
 ```
 
-运行时数据默认落在本仓库根：`peers.tsv`、`mail/`、`logs/`、`state/`（都已在 `.gitignore`）。
+运行时数据默认落在本仓库根：`peers.tsv`、`mail/`、`logs/`、`state/`、`trusted`（都已在 `.gitignore`）。
 根路径由 `bin/agents` 自身位置推导，**clone 到哪就用哪**；要另放用 `AGENTS_ROOT`。
 
 ## 依赖
@@ -101,7 +101,7 @@ omp plugin install omp-agent-peers@ai-tool-plugins    # 或：cp <插件>/src/in
 
 ## 数据放哪、怎么清
 
-- `peers.tsv` 注册表、`mail/<peer>/` 邮箱、`logs/all.log` 审计、`state/` 锁 —— 都在仓库根，git 忽略。
+- `peers.tsv` 注册表、`mail/<peer>/` 邮箱、`logs/all.log` 审计、`state/` 锁、`trusted` 常驻委托名单 —— 都在仓库根，git 忽略。
 - 删 spawn 的 peer：`agents close <名> [--purge]`（`--purge` 删 worktree + 分支）。
 - 删 external 的行：手工编辑 `peers.tsv`（**别用 `close --force`**，那会关掉你的真实会话）。
 - 测试/临时会话的 omp transcript 在 `~/.omp/agent/sessions/--C--Temp-*`，`close` 不会删，手动 `rm -rf`。
