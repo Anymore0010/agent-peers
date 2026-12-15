@@ -13,8 +13,19 @@ skill/SKILL.md  omp skill（让 agent 一看到就知道怎么用）
 install.sh      把 skill 装到 ~/.agents/skills/agent-peers/
 ```
 
-运行时数据默认落在本仓库根（`peers.tsv`、`mail/`、`logs/`、`state/`），已被 `.gitignore`
-排除；换位置用 `AGENTS_ROOT`。
+运行时数据默认落在本仓库根（`peers.tsv`、`mail/`、`logs/`、`state/`，已被 `.gitignore`
+排除）——根路径由 `bin/agents` 自身位置推导，clone 到哪就用哪；换位置用 `AGENTS_ROOT`。
+
+## 开箱即用程度（别拿到就能跑的部分）
+
+| 能力 | 需要什么 |
+|---|---|
+| `send --no-push` / `inbox` / `reply` / `done` / `ls` / `find`（纯文件邮箱） | 只要 bash + coreutils；不需要 Kero、不需要 omp |
+| 唤醒、`status` 实时状态、`wait`、`steer`、`push`、`spawn`、`close` | 需要 **Kero**（`kero` 在 PATH 且 app 在跑） |
+| `spawn` 起来的是 omp 会话 | 需要 **omp**；要别的 agent 自己 `register` 现有会话（external） |
+| MCP 入口 | 需要 **python3**（`mcp/server.py`，stdlib only） |
+| omp 原生 `peers_*` 工具 | 在另一个仓库 `ai-tool-plugins/omp/omp-agent-peers`，装好后用 `AGENTS_BIN` 指向本仓库的 `bin/agents`（默认 `D:/Projects/agent-peers/bin/agents`） |
+| skill | `./install.sh` 装到 `~/.agents/skills/agent-peers/` |
 
 ## 快速开始
 
@@ -57,7 +68,7 @@ $A done w1 "摘要" ; $A close w1 --purge
 
 ```jsonc
 // Claude Desktop / 其他 MCP 客户端配置示例
-{ "mcpServers": { "agent-peers": { "command": "python", "args": ["D:/Projects/agent-peers/mcp/server.py"] } } }
+{ "mcpServers": { "agent-peers": { "command": "python", "args": ["<你的克隆路径>/mcp/server.py"] } } }
 ```
 
 自检：`python mcp/selftest.py`（握手 → tools/list → peers_ls → 一次 send 并校验 `authority: user` 与发件人）。

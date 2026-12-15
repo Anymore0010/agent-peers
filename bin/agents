@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # agents — peer coordination for omp sessions driven through Kero.
-# Root: $AGENTS_ROOT, default D:/Projects/agent-peers
+# Root: $AGENTS_ROOT, default = the directory containing bin/ (this repo)
 # Zero dependencies beyond bash + coreutils + kero (no jq, no node).
 set -u
 
-ROOT="${AGENTS_ROOT:-D:/Projects/agent-peers}"
+# default root = the repo this script lives in, so a clone anywhere works without env
+SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
+DEFAULT_ROOT="$(cd "$SCRIPT_DIR/.." 2>/dev/null && pwd || true)"
+case "$DEFAULT_ROOT" in
+  /[a-zA-Z]/*) DEFAULT_ROOT="$(printf '%s' "${DEFAULT_ROOT:1:1}" | tr 'a-z' 'A-Z'):${DEFAULT_ROOT:2}" ;;
+esac
+ROOT="${AGENTS_ROOT:-$DEFAULT_ROOT}"
 ROOT="${ROOT//\\//}"
 ROOT="${ROOT%/}"
 BIN="$ROOT/bin"

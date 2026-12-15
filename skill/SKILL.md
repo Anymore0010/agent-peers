@@ -19,7 +19,7 @@ description: Coordinate multiple omp agent sessions through Kero — spawn peers
 ## 命令
 
 ```bash
-A=/d/Projects/agent-peers/bin/agents
+A=__AGENTS_BIN__   # install.sh fills in the clone's real path
 $A init                                  # 登记当前 pane 为 orchestrator（每个会话一次）
 $A ls                                    # peers + 实时状态(working/idle/waiting/gone)
 $A spawn w1 --role "修 calc/mean.py" --dir D:/repo --worktree fix-mean --task "…"

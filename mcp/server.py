@@ -20,7 +20,8 @@ import shutil
 import subprocess
 import sys
 
-ROOT = os.environ.get("AGENTS_ROOT", "D:/Projects/agent-peers").replace("\\", "/").rstrip("/")
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = (os.environ.get("AGENTS_ROOT") or os.path.dirname(HERE)).replace("\\", "/").rstrip("/")
 CLI = os.environ.get("AGENTS_BIN") or f"{ROOT}/bin/agents"
 SERVER_VERSION = "0.5.0"
 
