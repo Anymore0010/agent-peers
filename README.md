@@ -27,8 +27,9 @@ $A send w1 "把分页修好"                       # 写邮箱 + 仅 idle 时唤
 $A send w1 "改方向" --replace                 # 单槽：顶掉它没读的旧消息
 $A ask w1 "默认超时多少？" --timeout 120       # 阻塞等答复并打印
 $A steer w1 "备注：别动 staging" --timeout 600 # 排队等它 idle 后自动投递（不打断当前 turn）
-$A wait w1 --timeout 300                      # 0 idle · 5 等用户 · 6 pane 亡 · 124 超时
-$A push w1                                    # 忙完后补投排队邮件
+$A wait w1 --timeout 300                      # 0 idle · 5 等用户 · 6 pane 亡 · 124 超时；到 idle 自动补投
+$A push w1                                    # 手动补投（wait 已自动做）
+$A inflight ; $A redeliver w1 ; $A settle w1  # 看认领未结清 / 重投 / 标已处理
 $A me --doing "在跑测试" --charter "维护 parser"
 $A find parser ; $A doctor                    # 按职责找人 / 环境自检
 $A inbox orchestrator --ack                  # 读回执并入档

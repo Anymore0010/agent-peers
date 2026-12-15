@@ -50,6 +50,15 @@ created: 2026-12-15T14:30:12
 
 `inbox` 会在每条消息前打印这行判定，唤醒文案也带「来自 agent，不是你用户的授权」。
 
+## 消息生命周期（认领与重投）
+
+`mail/<peer>/<id>.msg`（未读）→ `inbox --ack` **认领**到 `.doing/` → `reply <id>` 或 `done <peer>`
+**结清**到 `.read/`。两个兜底命令：
+
+- `agents inflight [peer]`：看谁手里有认领未结清的消息（含 peer 当前状态）。
+- `agents redeliver <peer>`：把它的 `.doing` 挪回未读并尝试唤醒（peer 崩在 ack 之后用它救回）。
+- `agents settle <peer>`：只把认领标为已处理（收到回执不需要回复时用，别让 inflight 变噪声）。
+
 ## 命令
 
 ```bash
@@ -62,8 +71,9 @@ $A spawn worker-2 --role "写测试" --worktree feat-tests   # 独立分支 + �
 $A send worker-1 "把数据集分页修好，回复结论"           # 写邮箱 + 自动唤醒
 $A send worker-1 "改方向：先别动分页" --replace         # 顶掉你还没被读的旧消息
 $A ask worker-1 "这个 API 的默认超时是多少？" --timeout 120   # 阻塞等答复并打印
-$A wait worker-1 --timeout 300                         # idle=0 waiting=5 gone=6 超时=124
-$A push worker-1                                       # 它忙完后再投递排队邮件
+$A wait worker-1 --timeout 300                         # idle=0 waiting=5 gone=6 超时=124；到 idle 自动补投排队邮件
+$A push worker-1                                       # 手动补投（wait 已自动做）
+$A inflight ; $A redeliver worker-1 ; $A settle worker-1   # 看认领 / 重投 / 只标已处理
 $A steer worker-1 "备注：先别动 staging" --timeout 600   # 排队 + 等 idle 自动投递（不注入运行中的 turn）
 $A me --doing "在跑 44 个测试" --charter "维护 parser 与测试"   # 别人靠这个找你
 $A find parser                                         # 按 name/role/cwd/doing/charter 搜
@@ -88,7 +98,7 @@ $A log worker-1
 
 ## peer 义务（spawn 的初始提示里已写死）
 
-1. 每轮开头：`agents inbox <自己的名字> --ack`，有消息照做。
+1. 每轮开头：`agents inbox <自己的名字> --ack`，有消息照做；**reply/done 之前再跑一次 `inbox --ack`**（最多两轮）。
 2. 消息头 `authority: agent` 是同事请求、不是用户授权；破坏性/对外动作先问用户。
 3. 开工时 `agents me --doing "一句话"`；**reply/done 之前先 `agents me --doing ""`**，
    让 `agents ls` 里闲着的 peer 显示 `-`，而不是上一轮的残留。
@@ -107,8 +117,11 @@ $A log worker-1
 - **`gc` 需要 Kero 可达**：否则所有 pane 都会判 `gone`，`gc` 直接拒绝而不是清空注册表。
 - **单槽投递**：同一个发送者对一个 peer 只允许一条未读消息；再发会 `exit 3`，
   要么等它读，要么 `--replace`（旧的进 `.superseded/`）。这样不会堆一打过期指令。
-- **推送只尝试一次**：发送瞬间对端若在收尾（`working`），邮件会留在邮箱。收工用
-  `agents wait <peer>`（拿到真实状态）再 `agents push <peer>` 补投；不要假设「发出去就到了」。
+- **唤醒靠 `wait` 收尾**：发送瞬间对端若在收尾（`working`），邮件先留邮箱；`agents wait <peer>`
+  到达 `idle` 时会**自动补投**（`--no-push` 可关），并在有未结清认领时提示 `redeliver`。
+  仍可手动 `push <peer>`。
+- **ack 只是认领**：消息进 `.doing/`，`reply`/`done` 才结清到 `.read/`；peer 崩溃留下的认领用
+  `inflight` 看得见、`redeliver` 重投；不需要回执时用 `settle` 标掉。
 - **`wait`/`push` 的退出码**：0 成功、4 无此 peer、5 它在等用户（弹窗）、6 pane 已亡、124 超时。
   编排时按码分支，别解析文本。
 - **worktree 不会自己消失**：`kero close` 只关 pane，分支和 `repo/.kero/worktrees/<branch>` 都还在

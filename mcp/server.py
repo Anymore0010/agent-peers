@@ -22,7 +22,7 @@ import sys
 
 ROOT = os.environ.get("AGENTS_ROOT", "D:/Projects/agent-peers").replace("\\", "/").rstrip("/")
 CLI = os.environ.get("AGENTS_BIN") or f"{ROOT}/bin/agents"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.4.0"
 
 
 def _bash():
@@ -106,6 +106,12 @@ def tool_specs():
              ["peer", "text"]),
         spec("peers_push", "Deliver mail that queued while a peer was busy (only when the peer is idle now).",
              {"peer": {"type": "string"}}, ["peer"]),
+        spec("peers_inflight", "List messages a peer claimed with inbox --ack but never settled with reply/done.",
+             {"peer": {"type": "string"}}),
+        spec("peers_redeliver", "Put a peer's claimed-but-unresolved messages back in its mailbox and try to wake it.",
+             {"peer": {"type": "string"}}, ["peer"]),
+        spec("peers_settle", "Mark a peer's claimed mail handled without replying (e.g. read receipts).",
+             {"peer": {"type": "string"}}, ["peer"]),
         spec("peers_inbox", "Read unread mail for a peer (default: this caller's own mailbox); ack=true archives it.",
              {"peer": {"type": "string"}, "ack": {"type": "boolean"}}),
         spec("peers_reply", "Reply to a message by id; the recipient comes from the message file, keeping the thread.",
@@ -153,6 +159,12 @@ def call_tool(name, args):
         argv += ["--", a["text"]]
     elif name == "peers_push":
         argv = ["push", a["peer"]]
+    elif name == "peers_inflight":
+        argv = ["inflight"] + ([a["peer"]] if a.get("peer") else [])
+    elif name == "peers_redeliver":
+        argv = ["redeliver", a["peer"]]
+    elif name == "peers_settle":
+        argv = ["settle", a["peer"]]
     elif name == "peers_inbox":
         argv = ["inbox", a.get("peer") or caller]
         if a.get("ack"):

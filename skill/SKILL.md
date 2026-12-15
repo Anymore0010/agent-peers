@@ -52,7 +52,8 @@ $A gc                                     # 清 pane 已死的行
 - 唤醒只在 `idle`：`working` 只排队；`waiting` 是它在等人（弹窗/提问），打字会答掉弹窗。
 - 投递≠处理：邮件落盘持久，但没人读就一直躺着；发给未注册名字只会警告 `queued only`。
 - **单槽**：你对同一个 peer 只允许一条未读消息，第二条 `exit 3`，要么等它读要么 `--replace`。
-- 推送只试一次：它恰好在收尾（`working`）就留在邮箱，`wait` 之后再 `push` 补投。
+- 唤醒：发送瞬间它若在 `working`，邮件先留邮箱；`wait <peer>` 到 idle 会**自动补投**，也可手动 `push`。
+- 认领：`inbox --ack` 进 `.doing/`，`reply`/`done` 才结清到 `.read/`；`inflight` 看未结清、`redeliver` 重投、`settle` 标已处理。
 - spawn 只等到待命轮结束（15–50 s），`--task` 作为 `kind=task` 邮件投递，有 id、可 `reply`。
 - peer 各自绿了不代表合并后绿：合并与整体验证是 orchestrator 的活。
 - `close` 会拒绝关自己的 `$KERO_PANE`（防呆），真要关加 `--force`。
