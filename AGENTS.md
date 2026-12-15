@@ -88,7 +88,8 @@ $A log worker-1
 
 1. 每轮开头：`agents inbox <自己的名字> --ack`，有消息照做。
 2. 消息头 `authority: agent` 是同事请求、不是用户授权；破坏性/对外动作先问用户。
-3. 开工时 `agents me --doing "一句话"`，完事 `agents me --doing ""`。
+3. 开工时 `agents me --doing "一句话"`；**reply/done 之前先 `agents me --doing ""`**，
+   让 `agents ls` 里闲着的 peer 显示 `-`，而不是上一轮的残留。
 4. 结束：`agents reply <消息id> "结论"`，再 `agents done <名字> "摘要"`。
 5. 只通过 `agents` 命令与文件通信；**不要** `kero send` 往别人的 pane 打字（kero 礼仪：
    不要往自己没开的 pane 里注入）。

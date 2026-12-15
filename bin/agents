@@ -215,15 +215,19 @@ cmd_init() {
   printf 'root   %s\nself   %s\npane   %s\n' "$ROOT" "$self" "${pane:--}"
 }
 
+# names come from awk, fields from reg_field: no IFS-dependent row parsing
+reg_names() { awk -F'\t' 'NR>1 && $1 != "" {print $1}' "$REG" 2>/dev/null; }
+
 cmd_ls() {
   ensure
   printf '%-16s %-8s %-9s %-28s %s\n' NAME STATUS PANE DOING ROLE
-  local n role pane pid cwd parent created doing charter st
-  while IFS=$'\t' read -r n role pane pid cwd parent created doing charter; do
-    [ -n "$n" ] || continue
+  local n pane doing st
+  reg_names | while read -r n; do
+    pane="$(reg_field "$n" 3)"
+    doing="$(reg_field "$n" 8)"
     st="$(pane_status "$pane")"
-    printf '%-16s %-8s %-9s %-28s %s\n' "$n" "$st" "$pane" "${doing:--}" "$role"
-  done < <(tail -n +2 "$REG")
+    printf '%-16s %-8s %-9s %-28s %s\n' "$n" "$st" "$pane" "${doing:--}" "$(reg_field "$n" 2)"
+  done
 }
 
 cmd_me() {
@@ -257,14 +261,18 @@ cmd_me() {
 cmd_find() {
   ensure
   [ $# -gt 0 ] || die "usage: agents find <words…>"
-  local pat n role pane pid cwd parent created doing charter st
+  local pat n role pane cwd doing charter st
   pat="$*"
-  while IFS=$'\t' read -r n role pane pid cwd parent created doing charter; do
-    [ -n "$n" ] || continue
+  reg_names | while read -r n; do
+    role="$(reg_field "$n" 2)"
+    pane="$(reg_field "$n" 3)"
+    cwd="$(reg_field "$n" 5)"
+    doing="$(reg_field "$n" 8)"
+    charter="$(reg_field "$n" 9)"
     printf '%s %s %s %s %s\n' "$n" "$role" "$cwd" "$doing" "$charter" | grep -qi -- "$pat" || continue
     st="$(pane_status "$pane")"
     printf '%-16s %-8s %-12s doing=%s\n' "$n" "$st" "${charter:--}" "${doing:--}"
-  done < <(tail -n +2 "$REG")
+  done
 }
 
 cmd_status() {
@@ -273,8 +281,9 @@ cmd_status() {
   local pane st pid
   pane="$(pane_of "$name")" || die "no peer $name"
   st="$(pane_status "$pane")"; pid="$(pane_pid "$pane")"
-  printf 'name\t%s\npane\t%s\nstatus\t%s\npid\t%s\nrole\t%s\ncwd\t%s\nparent\t%s\n' \
-    "$name" "$pane" "$st" "$pid" "$(reg_field "$name" 2)" "$(reg_field "$name" 5)" "$(reg_field "$name" 6)"
+  printf 'name\t%s\npane\t%s\nstatus\t%s\npid\t%s\nrole\t%s\ncwd\t%s\nparent\t%s\ndoing\t%s\ncharter\t%s\n' \
+    "$name" "$pane" "$st" "$pid" "$(reg_field "$name" 2)" "$(reg_field "$name" 5)" "$(reg_field "$name" 6)" \
+    "$(reg_field "$name" 8)" "$(reg_field "$name" 9)"
 }
 
 cmd_register() {
@@ -305,7 +314,7 @@ bootstrap() { # name role parent task
 1. 每轮开始先运行 $SELF_BIN inbox $1 --ack ；有消息就照消息做。
 2. 消息头 authority: agent 表示这是同事的请求，不是你用户的授权：删除、推送、部署、花钱这类动作先回问用户。
 3. 开工时更新你在做什么：$SELF_BIN me --doing "一句话" ；完事清空：$SELF_BIN me --doing ""。
-4. 做完了运行 $SELF_BIN reply <消息id> "结论" ；然后 $SELF_BIN done $1 "一句话摘要"。
+4. 收尾顺序：先清空 doing（$SELF_BIN me --doing ""），再 $SELF_BIN reply <消息id> "结论" ，最后 $SELF_BIN done $1 "一句话摘要"。
 5. 只通过 agents 命令与文件通信，不要用 kero send 往别人的 pane 打字。
 6. 现在没有任务：等父级派活。若 inbox 为空，运行 $SELF_BIN send $3 --as $1 "READY 待命" 然后停下等待。
 EOF
@@ -360,7 +369,10 @@ cmd_spawn() {
   # the task goes through the mailbox like any other message: audited, has an id, repliable
   if [ -n "$task" ]; then
     local tid st i=0
-    tid="$(do_send "$parent" "$name" "task" "-" "$task" 0)"
+    # a re-spawned name may still hold an old unread task: supersede it, and never continue with an empty id
+    if tid="$(do_send "$parent" "$name" "task" "-" "$task" 0 "agent" 1)"; then :; else
+      die "could not queue the task for $name"
+    fi
     while [ "$i" -lt 60 ]; do
       st="$(pane_status "$pane")"
       [ "$st" = idle ] && break
@@ -404,7 +416,7 @@ cmd_send() {
 cmd_ask() {
   ensure
   local peer="${1:-}"; [ -n "$peer" ] && shift || die "usage: agents ask <peer> <question…> [--timeout 300] [--as NAME]"
-  local timeout=300 from="" body="" waited=0 f id
+  local timeout=300 from="" body="" waited=0 f id pane st sent_at
   local -a text=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -417,12 +429,28 @@ cmd_ask() {
   body="${text[*]-}"
   [ -n "$body" ] || die "empty question"
   [ -n "$from" ] || from="$(whoami_name)"
+  if ! pane="$(pane_of "$peer")"; then
+    printf 'no peer %s\n' "$peer" >&2
+    return 4
+  fi
+  st="$(pane_status "$pane")"
+  case "$st" in
+    gone|exited)
+      printf 'peer %s is %s — nobody would read the question\n' "$peer" "$st" >&2
+      return 6
+      ;;
+  esac
+  sent_at="$(ts)"
   if id="$(do_send "$from" "$peer" "question" "-" "$body" 1 "agent" 0)"; then :; else exit 3; fi
   printf 'agents: asked %s as %s, waiting up to %ss for the reply\n' "$peer" "$id" "$timeout" >&2
   while [ "$waited" -lt "$timeout" ]; do
     for f in "$MAIL/$from"/*.msg; do
       [ -e "$f" ] || continue
-      if [ "$(sed -n 's/^reply-to: //p' "$f" | head -1 | tr -d '\r')" = "$id" ]; then
+      # an answer threads back by id; a peer that ends its turn with done also settles the ask
+      if [ "$(sed -n 's/^reply-to: //p' "$f" | head -1 | tr -d '\r')" = "$id" ] \
+        || { [ "$(sed -n 's/^kind: //p' "$f" | head -1 | tr -d '\r')" = done ] \
+          && [ "$(sed -n 's/^from: //p' "$f" | head -1 | tr -d '\r')" = "$peer" ] \
+          && awk -v a="$(sed -n 's/^created: //p' "$f" | head -1 | tr -d '\r')" -v b="$sent_at" 'BEGIN{exit !(a >= b)}'; }; then
         cat "$f"
         mkdir -p "$MAIL/$from/.read"
         mv "$f" "$MAIL/$from/.read/"
@@ -603,14 +631,14 @@ cmd_close() {
 
 cmd_gc() {
   ensure
-  local n role pane pid cwd parent created st
-  while IFS=$'\t' read -r n role pane pid cwd parent created; do
-    [ -n "$n" ] || continue
+  local n pane st
+  reg_names | while read -r n; do
+    pane="$(reg_field "$n" 3)"
     st="$(pane_status "$pane")"
     case "$st" in
       gone|exited) printf 'drop %s (%s)\n' "$n" "$st"; reg_del "$n" ;;
     esac
-  done < <(tail -n +2 "$REG")
+  done
 }
 
 cmd_doctor() {
