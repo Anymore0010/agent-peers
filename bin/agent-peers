@@ -646,10 +646,73 @@ cmd_task_update() {
 # --- groups ----------------------------------------------------------------
 group_file() { printf '%s/%s' "$GROUPS_DIR" "$1"; }
 group_clean() { case "$1" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac; return 0; }
-group_members() { # group -> member names, one per line
-  group_clean "$1" || return 1
+group_explicit_members() { # explicit list only (groups/<g>), no project resolution
   local f; f="$(group_file "$1")"; [ -f "$f" ] || return 1
   awk 'NF && $1 !~ /^#/ { sub(/\r$/, ""); if (!seen[$1]++) print $1 }' "$f"
+}
+group_project() { # group -> bound kero project id (empty if none)
+  local pf; pf="$(group_file "$1").project"
+  [ -f "$pf" ] && sed -n '1p' "$pf" | tr -d '\r'
+  return 0
+}
+# --- kero projects (parsed from kero's pretty JSON, no jq/python) ---
+kero_projects_map() { # id<TAB>name<TAB>dir
+  kero projects --json 2>/dev/null | awk '
+    /^  \{$/ { id=""; name=""; dir=""; inp=1; next }
+    inp && /^    "id": "/ { s=$0; sub(/^    "id": "/,"",s); sub(/",?$/,"",s); id=s; next }
+    inp && /^    "name": "/ { s=$0; sub(/^    "name": "/,"",s); sub(/",?$/,"",s); name=s; next }
+    inp && /^    "dir": "/ { s=$0; sub(/^    "dir": "/,"",s); sub(/",?$/,"",s); dir=s; next }
+    inp && /^  \},?$/ { if (id!="") print id "\t" name "\t" dir; inp=0; next }
+  '
+}
+kero_project_id() { # name|id -> id
+  kero_projects_map | awk -F'\t' -v w="$1" '$1==w || $2==w { print $1; exit }'
+}
+kero_project_name() { # id -> name
+  kero_projects_map | awk -F'\t' -v w="$1" '$1==w { print $2; exit }'
+}
+kero_project_dir() { # id -> dir (JSON-unescaped backslashes)
+  kero_projects_map | awk -F'\t' -v w="$1" '$1==w { print $3; exit }' | sed 's/\\\\/\//g'
+}
+kero_sessions_in_project() { # project id -> lines "session-id<TAB>lead-pane"
+  kero ls --json 2>/dev/null | awk -v want="$1" '
+    /^  \{$/ { sid=""; proj=""; lead=""; ins=1; next }
+    ins && /^    "id": "/ { s=$0; sub(/^    "id": "/,"",s); sub(/",?$/,"",s); sid=s; next }
+    ins && /^    "project": "/ { s=$0; sub(/^    "project": "/,"",s); sub(/",?$/,"",s); proj=s; next }
+    ins && /^    "lead": "/ { s=$0; sub(/^    "lead": "/,"",s); sub(/",?$/,"",s); lead=s; next }
+    ins && /^  \},?$/ { if (proj == want && sid != "") print sid "\t" lead; ins=0; next }
+  '
+}
+group_members() { # group -> member names: explicit + kero-project sessions (auto-adopting new ones)
+  group_clean "$1" || return 1
+  local g="$1" f proj out sid pane nm pid cwd base i cand
+  f="$(group_file "$g")"; [ -f "$f" ] || return 1
+  out="$(group_explicit_members "$g")"
+  proj="$(group_project "$g")"
+  if [ -n "$proj" ]; then
+    local sessions; sessions="$(kero_sessions_in_project "$proj")" || true
+    if [ -n "$sessions" ]; then
+      while IFS=$'\t' read -r sid pane; do
+        [ -n "$sid" ] || continue
+        if [ -z "$pane" ]; then pane="$(resolve_target "$sid" 2>/dev/null || true)"; fi
+        [ -n "$pane" ] || continue
+        nm="$(awk -F'\t' -v p="$pane" '$3==p{print $1; exit}' "$REG" 2>/dev/null)"
+        if [ -z "$nm" ]; then
+          # session in the project has no peer yet: auto-adopt it
+          base="$sid"; nm="$base"; i=2
+          while [ -n "$(reg_field "$nm" 1)" ]; do nm="$base-$i"; i=$((i + 1)); done
+          pid="$(pane_pid "$pane")"
+          cwd="$(pane_dir "$pane")"
+          reg_add "$nm" "kero $(kero_project_name "$proj")" "$pane" "$pid" "$(windir "${cwd:-$PWD}")" "-" "auto"
+        fi
+        printf '%s\n' "$out" | grep -qxF "$nm" || out="$out${out:+$'\n'}$nm"
+      done <<EOF
+$sessions
+EOF
+    fi
+  fi
+  [ -n "$out" ] && printf '%s\n' "$out"
+  return 0
 }
 group_save() { # group; members on stdin
   group_clean "$1" || return 1
@@ -662,31 +725,61 @@ cmd_group() {
   local g m f n
   case "$sub" in
     create)
-      g="${1:-}"; [ -n "$g" ] && shift || die "usage: agent-peers group create <group> <member…>"
+      g="${1:-}"; [ -n "$g" ] && shift || die "usage: agent-peers group create <group> [--project <kero project>] [member…]"
       group_clean "$g" || die "invalid group name: $g (allowed: letters digits . _ -)"
-      [ $# -gt 0 ] || die "group create needs at least one member"
+      proj=""
+      local -a members=()
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --project|-p) [ -n "${2:-}" ] || die "--project needs a kero project name or id"; proj="$2"; shift 2 ;;
+          *) members+=("$1"); shift ;;
+        esac
+      done
+      [ ${#members[@]} -gt 0 ] || [ -n "$proj" ] || die "group create needs at least one member or --project <kero project>"
       [ ! -f "$(group_file "$g")" ] || die "group already exists: $g (use group add/remove, or delete it first)"
       [ ! -e "$MAIL/@$g" ] || die "stale shared inbox exists: $MAIL/@$g — move or remove it first"
-      for m in "$@"; do [ -n "$(reg_field "$m" 1)" ] || die "no such peer: $m"; done
+      if [ -n "$proj" ]; then
+        proj="$(kero_project_id "$proj")"
+        [ -n "$proj" ] || die "no such kero project (see: kero projects)"
+      fi
+      for m in ${members[@]+"${members[@]}"}; do [ -n "$(reg_field "$m" 1)" ] || die "no such peer: $m"; done
       mkdir -p "$GROUPS_DIR"
-      { for m in "$@"; do printf '%s\n' "$m"; done; } | group_save "$g"
-      printf 'group %s: %s\n' "$g" "$(group_members "$g" | tr '\n' ' ' | sed 's/ $//')"
+      if [ ${#members[@]} -gt 0 ]; then
+        { for m in "${members[@]}"; do printf '%s\n' "$m"; done; } | group_save "$g"
+      else
+        : > "$(group_file "$g")"
+      fi
+      if [ -n "$proj" ]; then
+        printf '%s\n' "$proj" > "$(group_file "$g").project"
+        printf 'group %s [project %s]: %s\n' "$g" "$(kero_project_name "$proj")" "$(group_members "$g" | tr '\n' ' ' | sed 's/ $//')"
+      else
+        printf 'group %s: %s\n' "$g" "$(group_members "$g" | tr '\n' ' ' | sed 's/ $//')"
+      fi
       ;;
     add)
       g="${1:-}"; [ -n "$g" ] && shift || die "usage: agent-peers group add <group> <member…>"
       group_clean "$g" || die "invalid group name: $g"
-      group_members "$g" >/dev/null || die "no such group: $g"
+      [ -f "$(group_file "$g")" ] || die "no such group: $g"
       [ $# -gt 0 ] || die "group add needs at least one member"
       for m in "$@"; do [ -n "$(reg_field "$m" 1)" ] || die "no such peer: $m"; done
-      { group_members "$g"; for m in "$@"; do printf '%s\n' "$m"; done; } | group_save "$g"
+      { group_explicit_members "$g"; for m in "$@"; do printf '%s\n' "$m"; done; } | group_save "$g"
       printf 'group %s: %s\n' "$g" "$(group_members "$g" | tr '\n' ' ' | sed 's/ $//')"
       ;;
     remove|rm)
       g="${1:-}"; [ -n "$g" ] && shift || die "usage: agent-peers group remove <group> <member…>"
       group_clean "$g" || die "invalid group name: $g (allowed: letters digits . _ -)"
-      group_members "$g" >/dev/null || die "no such group: $g"
+      [ -f "$(group_file "$g")" ] || die "no such group: $g"
+      local explicit; explicit="$(group_explicit_members "$g")"
+      for m in "$@"; do
+        if ! printf '%s\n' "$explicit" | grep -qxF "$m"; then
+          if group_members "$g" | grep -qxF "$m"; then
+            die "$m is a member via the kero project binding — unbind the project or move that session"
+          fi
+        fi
+      done
       local drop=" $* "
-      group_members "$g" | while IFS= read -r m; do
+      printf '%s\n' "$explicit" | while IFS= read -r m; do
+        [ -n "$m" ] || continue
         case "$drop" in *" $m "*) continue ;; esac
         printf '%s\n' "$m"
       done | group_save "$g"
@@ -704,7 +797,7 @@ cmd_group() {
         # dir rename can fail with EACCES on Windows; copy then remove instead
         cp -a "$gd/." "$arch/" || die "failed to archive $gd — group left intact"
       fi
-      rm -f "$f"
+      rm -f "$f" "$(group_file "$g").project"
       if [ -n "$arch" ]; then
         rm -rf "$gd" || die "group deleted and archived at $arch, but failed to remove $gd"
         printf 'deleted group %s (inbox archived at %s)\n' "$g" "$arch"
@@ -712,19 +805,45 @@ cmd_group() {
         printf 'deleted group %s\n' "$g"
       fi
       ;;
+    bind|project)
+      g="${1:-}"; [ -n "$g" ] && shift || die "usage: agent-peers group bind <group> <kero project name|id>"
+      group_clean "$g" || die "invalid group name: $g (allowed: letters digits . _ -)"
+      [ -f "$(group_file "$g")" ] || die "no such group: $g"
+      local want="${1:-}"; [ -n "$want" ] || die "usage: agent-peers group bind <group> <kero project name|id>"
+      proj="$(kero_project_id "$want")"
+      [ -n "$proj" ] || die "no such kero project: $want (see: kero projects)"
+      printf '%s\n' "$proj" > "$(group_file "$g").project"
+      printf 'bound group %s to kero project %s (%s)\n' "$g" "$(kero_project_name "$proj")" "$proj"
+      ;;
+    unbind)
+      g="${1:-}"; [ -n "$g" ] || die "usage: agent-peers group unbind <group>"
+      group_clean "$g" || die "invalid group name: $g (allowed: letters digits . _ -)"
+      [ -f "$(group_file "$g")" ] || die "no such group: $g"
+      rm -f "$(group_file "$g").project"
+      printf 'unbound group %s\n' "$g"
+      ;;
     show|members)
       g="${1:-}"; [ -n "$g" ] || die "usage: agent-peers group show <group>"
       group_clean "$g" || die "invalid group name: $g (allowed: letters digits . _ -)"
-      group_members "$g" || die "no such group: $g"
+      [ -f "$(group_file "$g")" ] || die "no such group: $g"
+      proj="$(group_project "$g")"
+      [ -z "$proj" ] || printf 'project %s (%s)\n' "$(kero_project_name "$proj")" "$proj"
+      group_members "$g"
       ;;
     ls|list)
       for f in "$GROUPS_DIR"/*; do
         [ -f "$f" ] || continue
+        case "$f" in *.project) continue ;; esac
         n="${f##*/}"
-        printf '%-16s %s\n' "$n" "$(group_members "$n" | tr '\n' ',' | sed 's/,$//')"
+        proj="$(group_project "$n")"
+        if [ -n "$proj" ]; then
+          printf '%-16s [project %s] %s\n' "$n" "$(kero_project_name "$proj")" "$(group_members "$n" | tr '\n' ',' | sed 's/,$//')"
+        else
+          printf '%-16s %s\n' "$n" "$(group_members "$n" | tr '\n' ',' | sed 's/,$//')"
+        fi
       done
       ;;
-    ""|-h|--help|help) printf 'usage: agent-peers group create|add|remove|delete|show|ls …\n' ;;
+    ""|-h|--help|help) printf 'usage: agent-peers group create|add|remove|delete|show|ls|bind|unbind …\n' ;;
     *) die "unknown group subcommand: $sub" ;;
   esac
 }
@@ -901,22 +1020,33 @@ EOF
 cmd_spawn() {
   ensure
   local name="${1:-}"; [ -n "$name" ] && shift || die "usage: agent-peers spawn <name> --role R [--dir D] [--task T]"
-  local role="peer" dir="$PWD" worktree="" model="" task="" parent mode="split" task_auth="agent" replace=0
+  local role="peer" dir="$PWD" worktree="" model="" task="" parent mode="split" task_auth="agent" replace=0 group="" gproj="" dir_set=0
   parent="$(whoami_name)"
   while [ $# -gt 0 ]; do
     case "$1" in
       --role) role="$2"; shift 2 ;;
-      --dir) dir="$2"; shift 2 ;;
+      --dir) dir="$2"; dir_set=1; shift 2 ;;
       --worktree) worktree="$2"; shift 2 ;;
       --model) model="$2"; shift 2 ;;
       --task) task="$2"; shift 2 ;;
       --user) task_auth="user"; shift ;;
       --parent) parent="$2"; shift 2 ;;
       --session) mode="session"; shift ;;
+      --group) group="$2"; shift 2 ;;
       --replace) replace=1; shift ;;
       *) die "unknown flag: $1" ;;
     esac
   done
+  if [ -n "$group" ]; then
+    group_clean "$group" || die "invalid group name: $group"
+    [ -f "$(group_file "$group")" ] || die "no such group: $group"
+    gproj="$(group_project "$group")"
+    [ -n "$gproj" ] || die "group $group is not bound to a kero project (agent-peers group bind $group <project>)"
+    if [ "$dir_set" = 0 ]; then
+      local pdir; pdir="$(kero_project_dir "$gproj")"; [ -n "$pdir" ] && dir="$pdir"
+    fi
+    mode="session"
+  fi
   # never shadow a live peer: two panes with one name split the mailbox silently
   if [ -n "$(reg_field "$name" 3)" ]; then
     if [ "$replace" = 1 ]; then
@@ -936,7 +1066,11 @@ cmd_spawn() {
     pane="$(kero new --worktree "$worktree" -d "$d" -n "$name" -- omp ${marg[@]+"${marg[@]}"} "$prompt")" \
       || die "kero new failed"
   elif [ "$mode" = session ]; then
-    pane="$(kero new -d "$d" -n "$name" -- omp ${marg[@]+"${marg[@]}"} "$prompt")" || die "kero new failed"
+    if [ -n "$group" ]; then
+      pane="$(kero new -p "$gproj" -d "$d" -n "$name" -- omp ${marg[@]+"${marg[@]}"} "$prompt")" || die "kero new failed"
+    else
+      pane="$(kero new -d "$d" -n "$name" -- omp ${marg[@]+"${marg[@]}"} "$prompt")" || die "kero new failed"
+    fi
   else
     pane="$(kero split --down -d "$d" -- omp ${marg[@]+"${marg[@]}"} "$prompt")" || die "kero split failed"
   fi
@@ -1582,8 +1716,9 @@ usage() {
   agent-peers init                                   create tree, register this pane as orchestrator
   agent-peers ls                                     peers + live status
   agent-peers status <peer>                          one peer's live state
-  agent-peers spawn <name> --role R [--dir D] [--task T] [--model M] [--worktree BR] [--session] [--replace]
+  agent-peers spawn <name> --role R [--dir D] [--task T] [--model M] [--worktree BR] [--session] [--group G] [--replace]
                                                 start an omp peer in a Kero pane and register it
+                                                --group G: create a Kero session inside G's bound project (auto-joins G)
   agent-peers register <name> --pane <pane> [--role R] [--parent P]
                                                 adopt an already running pane
   agent-peers send <peer|@group> <text…> [--kind task|note|question] [--no-push] [--as NAME] [--to MEMBER]
@@ -1619,8 +1754,9 @@ usage() {
   agent-peers trust [peer…]                          list or add persistent delegated peers: mail from them
                                                 is shown as authority: user (delegated by <peer>)
   agent-peers untrust <peer…>                        remove delegated peers
-  agent-peers group create <g> <member…>             define a named member list for @g broadcasts
-  agent-peers group add|remove <g> <member…>         edit members
+  agent-peers group create <g> [--project P] [member…]  define a member list; --project binds a Kero project
+  agent-peers group add|remove <g> <member…>         edit explicit members
+  agent-peers group bind <g> <project> ; group unbind <g>  bind/unbind a Kero project (its sessions auto-join)
   agent-peers group show|ls ; group delete <g>       inspect / remove (delete archives mail/@<g> to mail/.archive/)
                                                 send @g "…" broadcasts; send @g --to m1,m2 "…" targets members
 

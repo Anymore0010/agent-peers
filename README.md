@@ -143,6 +143,19 @@ agent-peers reply <消息id> --as autoeval "收到"               # 回到原发
 - `group delete team` 会把共享收件箱整体归档到 `mail/.archive/@team.<ts>/`（含 `.doing`/`.read`），随后同名重建不会复活旧消息；若 `mail/@team/` 有残留（非正常删除），`group create` 会拒绝并提示先处理。
 - 成员各自仍可收点对点私信（`mail/<peer>/`）；两者互不影响。
 
+### 按 Kero 项目自动建群 / 自动入群
+
+```bash
+agent-peers group create ae --project AutoEval        # 绑定 Kero 项目（名字或 id）
+agent-peers group bind ae AutoEval ; agent-peers group unbind ae
+agent-peers group show ae                             # 显示 project + 解析后的全部成员
+agent-peers spawn worker-9 --role "修分页" --group ae  # 在该项目下新建 Kero 会话（kero new -p），自动入群
+```
+
+- 绑定记录在 `groups/<群>.project`；成员 = 显式成员 ∪ `kero ls --json` 里属于该项目的会话。
+- 项目里未登记的会话会被自动登记为 peer（名字 = Kero 会话 id，`role=kero <项目>`，`origin=auto`），因此**新建会话自动入群**；`close` 对 `auto`/`external` 默认拒绝。
+- 项目成员的移除：`group remove` 会拒绝（改 `group unbind` 或把会话移出项目）；`group delete` 同样归档群邮箱。
+
 ## 数据放哪、怎么清
 
 - `peers.tsv` 注册表、`mail/<peer>/` 邮箱、`mail/@<群>/` 共享群收件箱、`logs/all.log` 审计、`state/` 锁、`trusted` 常驻委托名单、`groups/<群>` 群组名单、`tasks/task-N` 任务板 —— 都在仓库根，git 忽略。
