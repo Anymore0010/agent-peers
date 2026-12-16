@@ -47,9 +47,9 @@ $A send @team "所有人同步"                  # 广播：写入共享群收�
 $A send @team --to autoeval "只做这一条"    # @某人：mention 头，只唤醒 autoeval
 $A inbox @team --ack                       # 群成员读共享消息并认领（共享 .doing/.read）
 $A group add|remove team <member> ; $A group show|ls ; $A group delete team
-$A group create ae --project AutoEval     # 绑定 Kero 项目：项目下会话自动入群，新会话自动入群
-$A group bind ae AutoEval ; $A group unbind ae
-$A spawn worker-9 --role "修 bug" --group ae   # 在绑定项目下新建会话（kero new -p）
+$A group create ae --project AutoEval --project FieldGo  # 绑定多个 Kero 项目：项目下 agent 会话自动入群
+$A group bind ae AutoEval ; $A group unbind ae [项目]
+$A spawn worker-9 --role "修 bug" --group ae [--project AutoEval]  # 在绑定项目下新建会话（kero new -p）
 ```
 
 ## peer 义务（spawn 提示里已写死）
@@ -70,7 +70,7 @@ $A spawn worker-9 --role "修 bug" --group ae   # 在绑定项目下新建会话
 - 投递≠处理：邮件落盘持久，但没人读就一直躺着；发给未注册名字只会警告 `queued only`。
 - **未读队列**：发给同一个 peer 的消息按时间顺序排队；`inbox --ack` 一次认领全部未读，读后统一进 `.doing/`；`--replace` 顶掉你发给它的全部未读。
 - **群组**：`group create` 不接受同名群（用 `add/remove` 或先 `delete`）；无嵌套群；群消息存共享收件箱 `mail/@<群>/`，一条一份，成员 `inbox @<群> --ack` 共享认领（第一个认领者负责处理，不是每人已读游标）；广播 0→1 唤醒全员，`--to` 只唤醒被 @ 成员；`reply --as` 必须是群成员；`done @群` 被拒绝，用 `reply`/`settle @群`。
-- **项目群**：`group create <g> --project <Kero项目>` / `group bind <g> <项目>` 绑定 Kero 项目；项目下会话自动入群（未登记的自动登记为 peer，名字=会话 id，origin=auto），新会话自动加入；`spawn <名> --group <g>` 用 `kero new -p` 在项目下创建新会话；`group remove` 不能移出项目成员（用 unbind 或把会话移出项目）。
+- **项目群**：`group create <g> --project <Kero项目>`（可重复，支持多项目）/ `group bind <g> <项目…>` 绑定 Kero 项目；项目下 agent 会话（有 agentSession）自动入群，未登记的在 `send @g` 时自动登记为 peer（名字=会话 id，origin=auto），新会话自动加入；`group show/ls` 只读不写注册表；`spawn <名> --group <g>` 用 `kero new -p` 建新会话（多项目需 `--project`），并把返回的会话 id 解析成 pane 再登记；`group remove` 不能移出项目成员（用 unbind 或把会话移出项目）。
 - 唤醒：发送瞬间它若在 `working`，邮件先留邮箱；`wait <peer>` 到 idle 会**自动补投**，也可手动 `push`。
 - 认领：`inbox --ack` 进 `.doing/`，`reply`/`done` 才结清到 `.read/`；`inflight` 看未结清、`redeliver` 重投、`settle` 标已处理。
 - spawn 只等到待命轮结束（15–50 s），`--task` 作为 `kind=task` 邮件投递，有 id、可 `reply`。

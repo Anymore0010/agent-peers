@@ -146,14 +146,17 @@ agent-peers reply <消息id> --as autoeval "收到"               # 回到原发
 ### 按 Kero 项目自动建群 / 自动入群
 
 ```bash
-agent-peers group create ae --project AutoEval        # 绑定 Kero 项目（名字或 id）
-agent-peers group bind ae AutoEval ; agent-peers group unbind ae
+agent-peers group create ae --project AutoEval        # 绑定 Kero 项目（名字或 id；可重复绑定多个）
+agent-peers group bind ae AutoEval --project FieldGo  # 追加绑定
+agent-peers group unbind ae [项目]                     # 移除单个绑定；不给项目则全部解绑
 agent-peers group show ae                             # 显示 project + 解析后的全部成员
 agent-peers spawn worker-9 --role "修分页" --group ae  # 在该项目下新建 Kero 会话（kero new -p），自动入群
+agent-peers spawn w2 --role "写测试" --group ae --project FieldGo   # 群绑定多个项目时用 --project 指定
 ```
 
-- 绑定记录在 `groups/<群>.project`；成员 = 显式成员 ∪ `kero ls --json` 里属于该项目的会话。
-- 项目里未登记的会话会被自动登记为 peer（名字 = Kero 会话 id，`role=kero <项目>`，`origin=auto`），因此**新建会话自动入群**；`close` 对 `auto`/`external` 默认拒绝。
+- 绑定记录在 `groups/<群>.project`（每行一个项目 id，支持**多个项目**）；成员 = 显式成员 ∪ 这些项目下 `kero ls --json` 的 **agent 会话**（有 `agentSession`；纯 shell 忽略）。
+- `group show/ls` 只读不写注册表（未登记会话先显示为 Kero 会话 id）；真正投递 `send @群` 时才把未登记会话自动登记为 peer（名字 = Kero 会话 id，`role=kero <项目>`，`origin=auto`），因此**新建会话自动入群**；`close` 对 `auto`/`external` 默认拒绝。
+- `spawn --group <群>` 用 `kero new -p <项目>` 建会话并解析 Kero 返回的会话 id 为具体 pane 再登记；群绑多个项目时加 `--project <项目>`。
 - 项目成员的移除：`group remove` 会拒绝（改 `group unbind` 或把会话移出项目）；`group delete` 同样归档群邮箱。
 
 ## 数据放哪、怎么清

@@ -96,9 +96,9 @@ $A group create team prot autoeval                     # 群组：命名成员�
 $A send @team "所有人同步：今天只修 carControl"          # 写入共享群收件箱 mail/@team/（只存一份）
 $A send @team --to autoeval "只做这一条"                # 群消息带 mention: autoeval，只唤醒被 @ 的成员
 $A inbox @team --ack                                   # 群成员读取并认领共享消息（共享 .doing/.read）
-$A group create ae --project AutoEval                  # 绑定 Kero 项目：项目下会话自动入群，新会话也自动入群
-$A group bind ae AutoEval ; $A group unbind ae         # 绑定 / 解绑 Kero 项目（名字或 id 均可）
-$A spawn worker-9 --role "修 bug" --group ae           # 在绑定项目下新建 Kero 会话（kero new -p），自动入群
+$A group create ab --project AutoEval --project FieldGo  # 绑定多个 Kero 项目：项目下会话自动入群，新会话也自动入群
+$A group bind ae AutoEval --project FieldGo ; $A group unbind ae [项目]   # 追加 / 移除绑定（名字或 id 均可）
+$A spawn worker-9 --role "修 bug" --group ae --project AutoEval  # 在绑定项目下新建 Kero 会话（kero new -p），自动入群
 $A group add team worker-1 ; $A group remove team prot ; $A group ls ; $A group show team
 $A doctor                                              # kero/CLI/注册表/安装自检
 $A send worker-1 - < brief.md          # 长消息走 stdin
@@ -179,11 +179,14 @@ $A log worker-1
   `reply <id> [--as <成员>] "…"` 发回原发送者（默认用 `whoami_name`，非群成员会被拒绝并要求 `--as`）；
   `group create` 拒绝同名群；`push/redeliver/inflight/settle @群` 可用，`done @群` 被拒绝。
   `group delete @群` 会把共享收件箱归档到 `mail/.archive/@群.<ts>/`（同名重建不复活旧消息；残留 `mail/@群` 时 `group create` 拒绝）。
-- **项目绑定群（动态成员）**：`groups/<名>.project` 存 Kero 项目 id；解析成员时从 `kero ls --json`
-  取该项目下的全部会话，未登记的会话自动登记为 peer（名字=Kero 会话 id，`role=kero <项目>`，
-  `origin=auto`，`close` 默认拒绝），因此**项目里新建的会话会自动入群**。`group show/ls` 会显示
-  `[project <名>]`；`group remove` 不能移出项目成员（改 `group unbind` 或把会话移出项目）。
-  `agent-peers spawn <名> --group <群>` 会用 `kero new -p <项目>` 在绑定项目下建新会话（默认目录=项目目录）。
+- **项目绑定群（动态成员）**：`groups/<名>.project` 存绑定的 Kero 项目 id（每行一个，可绑定多个项目）；
+  解析成员只读地从 `kero ls --json` 取这些项目下的**agent 会话**（有 `agentSession` 的；纯 shell 不纳入），
+  未登记的以 Kero 会话 id 显示。`group show/ls` 只读不写注册表；真正投递（`send @群`）时会先把未登记
+  会话自动登记为 peer（名字=Kero 会话 id，`role=kero <项目>`，`origin=auto`，`close` 默认拒绝），
+  因此**项目里新建的会话会自动入群**。`group show/ls` 显示 `[projects <名,…>]`；`group remove` 不能移出
+  项目成员（改 `group unbind` 或把会话移出项目）。`spawn <名> --group <群>` 用 `kero new -p <项目>`
+  在绑定项目下建新会话（默认目录=项目目录；群绑定多个项目时需 `--project <项目>`），并把返回的 Kero
+  会话 id 解析成具体 pane 再登记。
 - **同名 spawn 被拒**：`spawn` 发现同名活行会报错，`--replace` 才先关旧 pane 再起（防一条消息分给两个 pane）。
 - **`gc` 需要 Kero 可达**：否则所有 pane 都会判 `gone`，`gc` 直接拒绝而不是清空注册表。
 - **未读队列**：邮件按到达顺序排队，可积压多条；状态只在对方读时统一改变（`inbox --ack`
