@@ -649,10 +649,12 @@ cmd_task_update() {
 group_file() { printf '%s/%s' "$GROUPS" "$1"; }
 group_clean() { case "$1" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac; return 0; }
 group_members() { # group -> member names, one per line
+  group_clean "$1" || return 1
   local f; f="$(group_file "$1")"; [ -f "$f" ] || return 1
   awk 'NF && $1 !~ /^#/ { sub(/\r$/, ""); if (!seen[$1]++) print $1 }' "$f"
 }
 group_save() { # group; members on stdin
+  group_clean "$1" || return 1
   local f tmp; f="$(group_file "$1")"; tmp="$f.tmp.$$"
   awk 'NF && $1 !~ /^#/ { sub(/\r$/, ""); if (!seen[$1]++) print $1 }' > "$tmp" && mv "$tmp" "$f"
 }
@@ -681,6 +683,7 @@ cmd_group() {
       ;;
     remove|rm)
       g="${1:-}"; [ -n "$g" ] && shift || die "usage: agent-peers group remove <group> <member…>"
+      group_clean "$g" || die "invalid group name: $g (allowed: letters digits . _ -)"
       group_members "$g" >/dev/null || die "no such group: $g"
       local drop=" $* "
       group_members "$g" | while IFS= read -r m; do
@@ -691,11 +694,13 @@ cmd_group() {
       ;;
     delete|rmgroup)
       g="${1:-}"; [ -n "$g" ] || die "usage: agent-peers group delete <group>"
+      group_clean "$g" || die "invalid group name: $g (allowed: letters digits . _ -)"
       f="$(group_file "$g")"; [ -f "$f" ] || die "no such group: $g"
       rm -f "$f"; printf 'deleted group %s\n' "$g"
       ;;
     show|members)
       g="${1:-}"; [ -n "$g" ] || die "usage: agent-peers group show <group>"
+      group_clean "$g" || die "invalid group name: $g (allowed: letters digits . _ -)"
       group_members "$g" || die "no such group: $g"
       ;;
     ls|list)
