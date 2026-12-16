@@ -183,14 +183,6 @@ claimed_count() { # peer -> number of unresolved claims
   printf '%s' "$n"
 }
 
-pending_from() { # to from -> first unread message that sender left waiting
-  local f
-  for f in "$MAIL/$1"/*.msg; do
-    [ -e "$f" ] || continue
-    [ "$(sed -n 's/^from: //p' "$f" | head -1 | tr -d '\r')" = "$2" ] && { printf '%s' "$f"; return 0; }
-  done
-  return 1
-}
 
 is_trusted() { # name -> 0 if listed in $ROOT/trusted
   [ -n "$1" ] && [ -f "$ROOT/trusted" ] || return 1
@@ -244,19 +236,17 @@ do_send() { # from to kind reply_to body push [authority] [replace] [group]
   [ -n "$to" ] || die "no recipient"
   [ -n "$from" ] || from="$(whoami_name)"
   [ -n "$body" ] || die "empty message"
-  # one waiting message per sender/peer for fresh work: no pile-up of stale instructions
+  # queue semantics: unread mail accumulates (FIFO); --replace supersedes this sender's pending mail
   case "$kind" in
     task|note|question)
-      if pending="$(pending_from "$to" "$from")"; then
-        if [ "$replace" = 1 ]; then
+      if [ "$replace" = 1 ]; then
+        for pending in "$MAIL/$to"/*.msg; do
+          [ -e "$pending" ] || continue
+          [ "$(sed -n 's/^from: //p' "$pending" | head -1 | tr -d '\r')" = "$from" ] || continue
           mkdir -p "$MAIL/$to/.superseded"
           mv "$pending" "$MAIL/$to/.superseded/"
           printf 'agent-peers: superseded %s\n' "$(basename "$pending" .msg)" >&2
-        else
-          printf 'agent-peers: %s already has a message of yours waiting (%s); let it be read, or pass --replace\n' \
-            "$to" "$(basename "$pending" .msg)" >&2
-          return 3
-        fi
+        done
       fi
       ;;
   esac
@@ -667,6 +657,7 @@ cmd_group() {
       g="${1:-}"; [ -n "$g" ] && shift || die "usage: agent-peers group create <group> <member…>"
       group_clean "$g" || die "invalid group name: $g (allowed: letters digits . _ -)"
       [ $# -gt 0 ] || die "group create needs at least one member"
+      [ ! -f "$(group_file "$g")" ] || die "group already exists: $g (use group add/remove, or delete it first)"
       for m in "$@"; do [ -n "$(reg_field "$m" 1)" ] || die "no such peer: $m"; done
       mkdir -p "$GROUPS"
       { for m in "$@"; do printf '%s\n' "$m"; done; } | group_save "$g"
@@ -1002,8 +993,8 @@ cmd_send() {
         if mid="$(do_send "$from" "$m" "$kind" "$rto" "$body" "$push" "$auth" "$replace" "$g")"; then
           printf 'sent %s -> @%s/%s (%s)\n' "$kind" "$g" "$m" "$mid"
         else
-          rc=3
-          printf 'agent-peers: refused for @%s/%s\n' "$g" "$m" >&2
+          rc=1
+          printf 'agent-peers: failed for @%s/%s\n' "$g" "$m" >&2
         fi
       done
       exit "$rc"
@@ -1012,7 +1003,7 @@ cmd_send() {
   if id="$(do_send "$from" "$to" "$kind" "$rto" "$body" "$push" "$auth" "$replace")"; then
     printf 'sent %s -> %s (%s)\n' "$kind" "$to" "$id"
   else
-    exit 3
+    exit 1
   fi
 }
 
@@ -1044,7 +1035,7 @@ cmd_ask() {
       ;;
   esac
   sent_at="$(ts)"
-  if id="$(do_send "$from" "$peer" "question" "-" "$body" 1 "agent" 0)"; then :; else exit 3; fi
+  if id="$(do_send "$from" "$peer" "question" "-" "$body" 1 "agent" 0)"; then :; else exit 1; fi
   printf 'agent-peers: asked %s as %s, waiting up to %ss for the reply\n' "$peer" "$id" "$timeout" >&2
   while [ "$waited" -lt "$timeout" ]; do
     for f in "$MAIL/$from"/*.msg; do
@@ -1088,7 +1079,7 @@ cmd_steer() {
     printf 'no peer %s\n' "$peer" >&2
     return 4
   fi
-  if id="$(do_send "$from" "$peer" "note" "-" "$body" 0 "agent" "$replace")"; then :; else exit 3; fi
+  if id="$(do_send "$from" "$peer" "note" "-" "$body" 0 "agent" "$replace")"; then :; else exit 1; fi
   printf 'agent-peers: steered %s (%s); waiting for it to be idle before pushing\n' "$peer" "$id" >&2
   while :; do
     st="$(pane_status "$pane")"
@@ -1514,7 +1505,7 @@ usage() {
 send flags: --kind task|note|question, --user (authority: user), --replace (supersede your
 waiting message to that peer), --no-push, --as NAME, --to MEMBER[,MEMBER] (with @group)
 
-exit codes: 0 ok · 3 a message of yours already waits for that peer (use --replace)
+exit codes: 0 ok · 1 error (see stderr)
             · 4 no such peer/task · 5 peer is waiting on the user · 6 pane gone · 124 timeout
 task: 7 stale revision · 8 blocked (deps or wrong status) · 9 invalid transition
             · 10 not owner/Lead · 11 task limit · 12 dependency cycle · 13 invalid argument

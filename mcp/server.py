@@ -97,7 +97,7 @@ def tool_specs():
         spec("peers_send",
              "Send a message to a peer's durable mailbox (pushed when the peer is idle); peer may be @group to broadcast " \
              "to every member. Messages from this entry "
-             "carry authority=user. One waiting message per sender/peer; replace=true supersedes it; kind task|note|question.",
+             "carry authority=user. Unread messages queue in order; replace=true supersedes your pending mail to that peer; kind task|note|question.",
              {"peer": {"type": "string"}, "text": {"type": "string"},
               "kind": {"type": "string", "enum": ["task", "note", "question"]},
               "replace": {"type": "boolean"}}, ["peer", "text"]),

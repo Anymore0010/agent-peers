@@ -24,7 +24,7 @@ $A init                                  # 登记当前 pane 为 orchestrator（
 $A ls                                    # peers + 实时状态(working/idle/waiting/gone)
 $A spawn w1 --role "修 calc/mean.py" --dir D:/repo --worktree fix-mean --task "…"
 $A send w1 "把分页修好，回结论"            # 写邮箱 + 仅 idle 时唤醒
-$A send w1 "改方向：先别动分页" --replace  # 顶掉它还没读的旧消息（单槽投递）
+$A send w1 "改方向：先别动分页" --replace  # 顶掉你发给它还没读的旧消息（未读队列默认积压）
 $A send w1 - < brief.md                   # 长消息走 stdin
 $A ask w1 "默认超时多少？" --timeout 120   # 阻塞等答复并打印
 $A steer w1 "备注：别动 staging" --timeout 600  # 排队，等它 idle 再投递
@@ -64,7 +64,8 @@ $A group add|remove team <member> ; $A group show|ls ; $A group delete team
 
 - 唤醒只在 `idle`：`working` 只排队；`waiting` 是它在等人（弹窗/提问），打字会答掉弹窗。
 - 投递≠处理：邮件落盘持久，但没人读就一直躺着；发给未注册名字只会警告 `queued only`。
-- **单槽**：你对同一个 peer 只允许一条未读消息，第二条 `exit 3`，要么等它读要么 `--replace`。
+- **未读队列**：发给同一个 peer 的消息按时间顺序排队；`inbox --ack` 一次认领全部未读，读后统一进 `.doing/`；`--replace` 顶掉你发给它的全部未读。
+- **群组**：`group create` 不接受同名群（用 `add/remove` 或先 `delete`）；没有嵌套群/共享群收件箱，成员各收一份。
 - 唤醒：发送瞬间它若在 `working`，邮件先留邮箱；`wait <peer>` 到 idle 会**自动补投**，也可手动 `push`。
 - 认领：`inbox --ack` 进 `.doing/`，`reply`/`done` 才结清到 `.read/`；`inflight` 看未结清、`redeliver` 重投、`settle` 标已处理。
 - spawn 只等到待命轮结束（15–50 s），`--task` 作为 `kind=task` 邮件投递，有 id、可 `reply`。

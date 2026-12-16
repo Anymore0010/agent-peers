@@ -45,7 +45,7 @@ agent-peers init                                         # 把当前 pane 登记
 agent-peers spawn w1 --role "修 bug" --dir D:/repo --task "看 inbox；修好后 reply/done"
 agent-peers wait w1 --timeout 300                         # 等它 idle，自动补投排队邮件
 agent-peers inbox orchestrator --ack                      # 读回执；读完 agent-peers settle orchestrator
-agent-peers send w1 "改方向：先别动分页" --replace         # 单槽：顶掉它没读的旧消息
+agent-peers send w1 "改方向：先别动分页" --replace         # 顶掉你发给它还没读的旧消息（队列默认允许积压）
 agent-peers ask w1 "默认超时多少？" --timeout 120          # 阻塞等答复并打印
 agent-peers close w1 --purge                              # 关 pane、注销、删 worktree+分支
 ```
@@ -135,7 +135,7 @@ agent-peers send @team "所有人同步：今天只修 carControl"
 agent-peers send @team --to autoeval "只做这一条"       # 单独 @ 某成员（必须是群成员）
 ```
 
-每个成员各自独立 msg-id、各自单槽（同一发送者对该成员只能有一条未读，`--replace` 顶掉）、各自按 idle/waiting 唤醒或排队；回复按原消息 `from` 回到发送者。没有共享群收件箱。
+每个成员各自独立 msg-id、各自未读队列（可积压多条，读时统一认领；`--replace` 顶掉该发送者给它的全部未读）、各自按 idle/waiting 唤醒或排队；回复按原消息 `from` 回到发送者。没有共享群收件箱。
 
 ## 数据放哪、怎么清
 
