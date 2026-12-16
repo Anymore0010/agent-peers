@@ -1178,6 +1178,11 @@ cmd_done() {
   parent="$(reg_field "$name" 6)"
   [ -n "$parent" ] || parent="orchestrator"
   [ -n "$body" ] || body="$name finished"
+  if [ "$parent" = "-" ]; then
+    clear_claims "$name"
+    printf 'done recorded for %s (no parent registered — nothing was sent)\n' "$name"
+    return 0
+  fi
   do_send "$name" "$parent" "done" "-" "$body" 1 >/dev/null
   clear_claims "$name"
   printf 'done reported to %s\n' "$parent"
