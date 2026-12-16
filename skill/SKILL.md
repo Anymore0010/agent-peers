@@ -1,13 +1,13 @@
 ---
 name: agent-peers
-description: Coordinate multiple omp agent sessions through Kero — spawn peers in their own panes or git worktrees, send them durable audited mail, wake them, collect threaded replies, and close them. Use when a task splits into parallel slices, when another running session must be asked something, or when work needs an auditable trail. Root D:/Projects/agent-peers.
+description: Coordinate multiple omp agent sessions through Kero — spawn peers in their own panes or git worktrees, send them durable audited mail, wake them, collect threaded replies, and close them. Use when a task splits into parallel slices, when another running session must be asked something, or when work needs an auditable trail. Root __AGENTS_ROOT__.
 ---
 
 # Agents — 多会话协作
 
-根目录 `D:/Projects/agent-peers`；CLI 是 `bash /d/Projects/agent-peers/bin/agent-peers`（下文记作 `$A`，
-若已把 `/d/Projects/agent-peers/bin` 加进 PATH 就是 `agent-peers`）。完整协议见
-`D:/Projects/agent-peers/AGENTS.md`，动手前先读它。
+根目录 `__AGENTS_ROOT__`；CLI 是 `bash __AGENTS_BIN__`（下文记作 `$A`，
+若已把 `__AGENTS_ROOT__/bin` 加进 PATH 就是 `agent-peers`）。完整协议见
+`__AGENTS_ROOT__/AGENTS.md`，动手前先读它。
 
 ## 什么时候用
 

@@ -4,7 +4,7 @@
 传输层是「文件邮箱 + `kero` 唤醒」，不是聊天记录：进程重启、会话中断，消息都还在。
 
 ```
-D:/Projects/agent-peers/
+agent-peers/            (仓库根；默认数据根由脚本位置推导)
   AGENTS.md       本协议
   bin/agent-peers      CLI（bash，无 jq/node 依赖）
   peers.tsv       注册表：name role pane pid cwd parent created
