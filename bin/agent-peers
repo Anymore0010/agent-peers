@@ -19,7 +19,7 @@ MAIL="$ROOT/mail"
 LOGS="$ROOT/logs"
 STATE="$ROOT/state"
 TASKS="$ROOT/tasks"
-GROUPS="$ROOT/groups"
+GROUPS_DIR="$ROOT/groups"
 SELF_BIN="$BIN/agent-peers"
 
 warn() { printf 'agent-peers: %s\n' "$*" >&2; }
@@ -28,7 +28,7 @@ ts()   { date '+%Y-%m-%dT%H:%M:%S'; }
 kid()  { printf '%s-%04x' "$(date '+%Y%m%dT%H%M%S')" "$((RANDOM % 65536))"; }
 
 ensure() {
-  mkdir -p "$MAIL" "$LOGS" "$STATE" "$BIN" "$TASKS" "$GROUPS" || die "cannot create $ROOT"
+  mkdir -p "$MAIL" "$LOGS" "$STATE" "$BIN" "$TASKS" "$GROUPS_DIR" || die "cannot create $ROOT"
   if [ ! -f "$REG" ]; then
     printf 'name\trole\tpane\tpid\tcwd\tparent\tcreated\tdoing\tcharter\torigin\n' > "$REG"
     return 0
@@ -636,7 +636,7 @@ cmd_task_update() {
 }
 
 # --- groups ----------------------------------------------------------------
-group_file() { printf '%s/%s' "$GROUPS" "$1"; }
+group_file() { printf '%s/%s' "$GROUPS_DIR" "$1"; }
 group_clean() { case "$1" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac; return 0; }
 group_members() { # group -> member names, one per line
   group_clean "$1" || return 1
@@ -659,7 +659,7 @@ cmd_group() {
       [ $# -gt 0 ] || die "group create needs at least one member"
       [ ! -f "$(group_file "$g")" ] || die "group already exists: $g (use group add/remove, or delete it first)"
       for m in "$@"; do [ -n "$(reg_field "$m" 1)" ] || die "no such peer: $m"; done
-      mkdir -p "$GROUPS"
+      mkdir -p "$GROUPS_DIR"
       { for m in "$@"; do printf '%s\n' "$m"; done; } | group_save "$g"
       printf 'group %s: %s\n' "$g" "$(group_members "$g" | tr '\n' ' ' | sed 's/ $//')"
       ;;
@@ -695,7 +695,7 @@ cmd_group() {
       group_members "$g" || die "no such group: $g"
       ;;
     ls|list)
-      for f in "$GROUPS"/*; do
+      for f in "$GROUPS_DIR"/*; do
         [ -f "$f" ] || continue
         n="${f##*/}"
         printf '%-16s %s\n' "$n" "$(group_members "$n" | tr '\n' ',' | sed 's/,$//')"
