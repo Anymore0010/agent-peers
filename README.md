@@ -124,22 +124,26 @@ agent-peers task reassign task-2 --rev 2 --owner worker-1   # 仅 Lead
 
 ## 群组（广播 / @某人）
 
-`groups/<名>` 是一行一个成员的列表。`send @<群>` 给每个成员各投一封独立邮件（带 `group: <群>` 头），`--to` 只投给指定成员：
+`groups/<名>` 是一行一个成员的列表。群消息走**共享群收件箱** `mail/@<群>/`：一条消息只存一份，成员用 `inbox @<群> --ack` 读取并共享认领状态。
 
 ```bash
-agent-peers group create team prot autoeval
+agent-peers group create team prot autoeval       # 同名群会被拒绝
 agent-peers group add team worker-1
 agent-peers group remove team worker-1
 agent-peers group show team          # 或 group ls
-agent-peers send @team "所有人同步：今天只修 carControl"
-agent-peers send @team --to autoeval "只做这一条"       # 单独 @ 某成员（必须是群成员）
+agent-peers send @team "所有人同步：今天只修 carControl"     # 广播：写入 mail/@team/，0→1 时唤醒全部成员
+agent-peers send @team --to autoeval "只做这一条"            # @某人：mention 头，只唤醒 autoeval
+agent-peers inbox @team --ack                               # 成员读取并认领（共享 .doing/.read）
+agent-peers reply <消息id> --as autoeval "收到"               # 回到原发送者
 ```
 
-每个成员各自独立 msg-id、各自未读队列（可积压多条，读时统一认领；`--replace` 顶掉该发送者给它的全部未读）、各自按 idle/waiting 唤醒或排队；回复按原消息 `from` 回到发送者。没有共享群收件箱。
+- 群邮箱按到达顺序排队（可积压；`--replace` 顶掉同一发送者给该群的全部未读）；广播只在 0→1 时唤醒一次，`--to` 只在被 @ 的成员上唤醒。
+- 认领是共享的：任一成员 `inbox @team --ack` 后消息进入群 `.doing/`，其他成员不再看到未读；`inflight @team` / `settle @team` 可用，`reply` 后进入群 `.read/`。
+- 成员各自仍可收点对点私信（`mail/<peer>/`）；两者互不影响。
 
 ## 数据放哪、怎么清
 
-- `peers.tsv` 注册表、`mail/<peer>/` 邮箱、`logs/all.log` 审计、`state/` 锁、`trusted` 常驻委托名单、`groups/<群>` 群组名单、`tasks/task-N` 任务板 —— 都在仓库根，git 忽略。
+- `peers.tsv` 注册表、`mail/<peer>/` 邮箱、`mail/@<群>/` 共享群收件箱、`logs/all.log` 审计、`state/` 锁、`trusted` 常驻委托名单、`groups/<群>` 群组名单、`tasks/task-N` 任务板 —— 都在仓库根，git 忽略。
 - 删 spawn 的 peer：`agent-peers close <名> [--purge]`（`--purge` 删 worktree + 分支）。
 - 删 external 的行：手工编辑 `peers.tsv`（**别用 `close --force`**，那会关掉你的真实会话）。
 - 测试/临时会话的 omp transcript 在 `~/.omp/agent/sessions/--C--Temp-*`，`close` 不会删，手动 `rm -rf`。

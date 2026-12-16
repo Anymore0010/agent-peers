@@ -42,9 +42,10 @@ $A task create --subject "写测试" --blocked-by task-1
 $A task list [--ready] [--mine] ; $A task get task-1
 $A task claim task-1 --rev 1               # ready 才能认领；改动用 --rev 做 CAS
 $A task complete task-1 --rev 2
-$A group create team prot autoeval         # 群组（一行一个成员）
-$A send @team "所有人同步"                  # 广播给所有成员（各自独立邮件+唤醒）
-$A send @team --to autoeval "只做这一条"    # 只 @ 群里某一位（必须是成员）
+$A group create team prot autoeval         # 群组（一行一个成员；同名拒绝）
+$A send @team "所有人同步"                  # 广播：写入共享群收件箱 mail/@team/，0→1 时唤醒全部成员
+$A send @team --to autoeval "只做这一条"    # @某人：mention 头，只唤醒 autoeval
+$A inbox @team --ack                       # 群成员读共享消息并认领（共享 .doing/.read）
 $A group add|remove team <member> ; $A group show|ls ; $A group delete team
 ```
 
@@ -58,14 +59,14 @@ $A group add|remove team <member> ; $A group show|ls ; $A group delete team
 4. 结束 `reply <消息id> "结论"`，再 `done <名字> "摘要"`。
 5. 只走 `agent-peers` 命令与文件，不要 `kero send` 往别人的 pane 打字。
 6. 被 `send` 唤醒时：先 `inbox <自己名字> --ack`，每条消息末尾都印着 `reply <id> "结论"` / `done <名> "摘要"` 的现成命令。
-7. 群组消息头带 `group: <群>`，收件人按 `to:` 判断；广播中 `@某人` 是普通文本，只有 `--to` 才会只投给指定成员。
+7. 群组消息在共享收件箱 `mail/@<群>/`（头带 `to: @<群>`、`group: <群>`、可选 `mention:`）；用 `inbox @<群> --ack` 读并共享认领，`reply <id> --as <自己> "…"` 回给原发送者。
 
 ## 必须知道的边界
 
 - 唤醒只在 `idle`：`working` 只排队；`waiting` 是它在等人（弹窗/提问），打字会答掉弹窗。
 - 投递≠处理：邮件落盘持久，但没人读就一直躺着；发给未注册名字只会警告 `queued only`。
 - **未读队列**：发给同一个 peer 的消息按时间顺序排队；`inbox --ack` 一次认领全部未读，读后统一进 `.doing/`；`--replace` 顶掉你发给它的全部未读。
-- **群组**：`group create` 不接受同名群（用 `add/remove` 或先 `delete`）；没有嵌套群/共享群收件箱，成员各收一份。
+- **群组**：`group create` 不接受同名群（用 `add/remove` 或先 `delete`）；无嵌套群；群消息存共享收件箱 `mail/@<群>/`，一条一份，成员 `inbox @<群> --ack` 共享认领；广播 0→1 唤醒全员，`--to` 只唤醒被 @ 成员。
 - 唤醒：发送瞬间它若在 `working`，邮件先留邮箱；`wait <peer>` 到 idle 会**自动补投**，也可手动 `push`。
 - 认领：`inbox --ack` 进 `.doing/`，`reply`/`done` 才结清到 `.read/`；`inflight` 看未结清、`redeliver` 重投、`settle` 标已处理。
 - spawn 只等到待命轮结束（15–50 s），`--task` 作为 `kind=task` 邮件投递，有 id、可 `reply`。

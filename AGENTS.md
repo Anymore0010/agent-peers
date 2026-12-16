@@ -93,8 +93,9 @@ $A me --doing "在跑 44 个测试" --charter "维护 parser 与测试"   # 别�
 $A find parser                                         # 按 name/role/cwd/doing/charter 搜
 $A register autoeval --pane 4j2kdsg                    # 收养已有 Kero 会话（解析成具体 pane，origin=external）
 $A group create team prot autoeval                     # 群组：命名成员列表
-$A send @team "所有人同步：今天只修 carControl"          # 广播给全部成员（各自独立 msg-id，带 group: team）
-$A send @team --to autoeval "只做这一条"                # 只发给群内指定成员（仍带 group 标签）
+$A send @team "所有人同步：今天只修 carControl"          # 写入共享群收件箱 mail/@team/（只存一份）
+$A send @team --to autoeval "只做这一条"                # 群消息带 mention: autoeval，只唤醒被 @ 的成员
+$A inbox @team --ack                                   # 群成员读取并认领共享消息（共享 .doing/.read）
 $A group add team worker-1 ; $A group remove team prot ; $A group ls ; $A group show team
 $A doctor                                              # kero/CLI/注册表/安装自检
 $A send worker-1 - < brief.md          # 长消息走 stdin
@@ -167,9 +168,11 @@ $A log worker-1
 - **对方不需要在正文里教它怎么回**：唤醒文案只带发件人、authority 与 `inbox <名> --ack`（短）；
   `inbox` 每条末尾打印 `reply <消息id> "结论"` / `done <名> "摘要"` 的现成命令。外部会话（`register`
   进来、没有 spawn 提示里的协议）也靠这两处学会回信，正文只写任务本身即可。
-- **群组**：`groups/<名>` 是一行一个成员的列表；`send @<群> "…"` 给每个成员各写一封独立邮件
-  （带 `group: <群>` 头，各自 msg-id / 各自未读队列 / 各自唤醒或排队），`--to m1,m2` 只投给指定成员。
-  群组不做群收件箱：回复仍回到各自发送者邮箱（`reply` 按每条消息的 `from` 路由）。
+- **群组（共享群收件箱）**：`groups/<名>` 是一行一个成员的列表；`send @<群> "…"` 把**一条**消息写入
+  `mail/@<群>/`（头带 `to: @<群>`、`group: <群>`）。成员用 `inbox @<群> --ack` 读并认领（共享
+  `.doing/`/`.read/` 状态，谁认领了所有人都看得到；认领后不再出现在未读里）。广播只在群邮箱 0→1
+  时唤醒全部成员；`--to m1,m2` 写 `mention:` 头并只唤醒（@）这些成员。回复
+  `reply <id> [--as <成员>] "…"` 发回原发送者（默认用 `whoami_name`）；`group create` 拒绝同名群。
 - **同名 spawn 被拒**：`spawn` 发现同名活行会报错，`--replace` 才先关旧 pane 再起（防一条消息分给两个 pane）。
 - **`gc` 需要 Kero 可达**：否则所有 pane 都会判 `gone`，`gc` 直接拒绝而不是清空注册表。
 - **未读队列**：邮件按到达顺序排队，可积压多条；状态只在对方读时统一改变（`inbox --ack`

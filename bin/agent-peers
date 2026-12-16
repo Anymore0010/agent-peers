@@ -959,6 +959,27 @@ cmd_spawn() {
   fi
 }
 
+wake_member_group() { # member group id from auth
+  local m="$1" g="$2" id="$3" from="$4" auth="$5" pane st eff label
+  pane="$(pane_of "$m")" || { printf 'agent-peers: %s is not registered — cannot wake for @%s\n' "$m" "$g" >&2; return 0; }
+  st="$(pane_status "$pane")"
+  case "$st" in
+    idle) ;;
+    waiting)
+      printf 'agent-peers: peer %s is waiting on the user — not woken for @%s (mail stays queued)\n' "$m" "$g" >&2
+      return 0 ;;
+    *)
+      printf 'agent-peers: peer %s is %s — mail stays queued in @%s\n' "$m" "$st" "$g" >&2
+      return 0 ;;
+  esac
+  eff="$(effective_authority "$from" "$auth")"; label="$eff"
+  if kero send "$pane" "群消息 $id 自 $from（$label）— 运行：$SELF_BIN inbox @$g --ack" --enter >/dev/null 2>&1; then
+    printf 'agent-peers: woke %s for @%s (%s)\n' "$m" "$g" "$id" >&2
+  else
+    printf 'agent-peers: wake failed for %s (@%s)\n' "$m" "$g" >&2
+  fi
+}
+
 cmd_send() {
   ensure
   local to="${1:-}"; [ -n "$to" ] && shift || die "usage: agent-peers send <peer|@group> <text…> [--kind task] [--no-push] [--as NAME] [--to MEMBER]"
@@ -984,28 +1005,59 @@ cmd_send() {
   local id
   case "$to" in
     @*)
-      local g="${to#@}" m targets="" req
+      # shared group inbox: one message copy in mail/@<group>/, read via `inbox @<group> --ack`
+      local g="${to#@}" mention="" targets="" req
       group_clean "$g" || die "invalid group name: $g"
       local all; all="$(group_members "$g")" || die "no such group: @$g"
       [ -n "$all" ] || die "group @$g has no members"
       if [ -n "$only" ]; then
         for req in ${only//,/ }; do
           printf '%s\n' "$all" | grep -qxF "$req" || die "$req is not a member of @$g"
-          targets="$targets${targets:+ }$req"
+          mention="$mention${mention:+,}$req"
         done
+        targets="$(printf '%s' "$mention" | tr ',' ' ')"
       else
         targets="$(printf '%s\n' "$all" | tr '\n' ' ')"
       fi
-      local rc=0 mid
-      for m in $targets; do
-        if mid="$(do_send "$from" "$m" "$kind" "$rto" "$body" "$push" "$auth" "$replace" "$g")"; then
-          printf 'sent %s -> @%s/%s (%s)\n' "$kind" "$g" "$m" "$mid"
-        else
-          rc=1
-          printf 'agent-peers: failed for @%s/%s\n' "$g" "$m" >&2
-        fi
+      [ -n "$body" ] || die "empty message"
+      local gdir="$MAIL/@$g" pf unread_before=0 m
+      if [ "$replace" = 1 ]; then
+        for pf in "$gdir"/*.msg; do
+          [ -e "$pf" ] || continue
+          [ "$(sed -n 's/^from: //p' "$pf" | head -1 | tr -d '\r')" = "$from" ] || continue
+          mkdir -p "$gdir/.superseded"
+          mv "$pf" "$gdir/.superseded/"
+          printf 'agent-peers: superseded %s\n' "$(basename "$pf" .msg)" >&2
+        done
+      fi
+      for pf in "$gdir"/*.msg; do
+        [ -e "$pf" ] || continue
+        unread_before=$((unread_before + 1))
       done
-      exit "$rc"
+      id="$(kid)"
+      mkdir -p "$gdir" || die "cannot create $gdir"
+      pf="$gdir/$id.msg"
+      {
+        printf 'id: %s\nfrom: %s\nto: %s\nkind: %s\nreply-to: %s\nauthority: %s\ncreated: %s\ngroup: %s\n' \
+          "$id" "$from" "@$g" "$kind" "$rto" "$auth" "$(ts)" "$g"
+        [ -n "$mention" ] && printf 'mention: %s\n' "$mention"
+        printf -- '---\n'
+        printf '%s\n' "$body"
+      } > "$pf.tmp" && mv "$pf.tmp" "$pf"
+      printf '%s\t%s\t%s\t%s\t%s\n' "$(ts)" "$from" "@$g" "$kind" "$id" >> "$LOGS/all.log"
+      printf 'sent %s -> @%s (%s)\n' "$kind" "$g" "$id"
+      if [ "$push" = 1 ]; then
+        if [ -n "$mention" ]; then
+          # @mention: ping only the mentioned members (even if the group queue has backlog)
+          for m in $targets; do wake_member_group "$m" "$g" "$id" "$from" "$auth"; done
+        elif [ "$unread_before" -eq 0 ]; then
+          # broadcast: wake every member only on 0->1 unread transition
+          for m in $targets; do wake_member_group "$m" "$g" "$id" "$from" "$auth"; done
+        else
+          printf 'agent-peers: @%s already has %s unread — queued without an extra wake\n' "$g" "$unread_before" >&2
+        fi
+      fi
+      exit 0
       ;;
   esac
   if id="$(do_send "$from" "$to" "$kind" "$rto" "$body" "$push" "$auth" "$replace")"; then
@@ -1258,16 +1310,36 @@ cmd_wait() {
 
 cmd_reply() {
   ensure
-  local id="${1:-}"; [ -n "$id" ] && shift || die "usage: agent-peers reply <message-id> <text…>"
-  local f from to body="$*"
+  local id="${1:-}"; [ -n "$id" ] && shift || die "usage: agent-peers reply <message-id> <text…> [--as NAME]"
+  local as_name="" body="" f from to
+  local -a text=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --as) as_name="$2"; shift 2 ;;
+      --) shift; text+=("$@"); break ;;
+      *) text+=("$1"); shift ;;
+    esac
+  done
+  body="${text[*]-}"
   f="$(find_msg "$id")"
   [ -n "$f" ] || die "no message $id"
   to="$(sed -n 's/^from: //p' "$f" | head -1 | tr -d '\r')"
   from="$(sed -n 's/^to: //p' "$f" | head -1 | tr -d '\r')"
   [ -n "$to" ] || die "message $id has no sender"
-  do_send "$from" "$to" "answer" "$id" "$body" 1 >/dev/null
-  resolve_claim "$id"
-  printf 'replied to %s\n' "$to"
+  case "$from" in
+    @*)
+      # shared group mail: answer goes to the original sender, from the replying member
+      [ -n "$as_name" ] || as_name="$(whoami_name)"
+      do_send "$as_name" "$to" "answer" "$id" "$body" 1 >/dev/null
+      resolve_claim "$id"
+      printf 'replied to %s (as %s)\n' "$to" "$as_name"
+      ;;
+    *)
+      do_send "$from" "$to" "answer" "$id" "$body" 1 >/dev/null
+      resolve_claim "$id"
+      printf 'replied to %s\n' "$to"
+      ;;
+  esac
 }
 
 cmd_done() {
@@ -1316,8 +1388,12 @@ cmd_inbox() {
       # the verdict line above is the only authority shown; drop the raw header field
       awk '!done && /^authority:/ { next } { print } /^---$/ { done=1 }' "$f"
       printf '\n'
-      printf '回复本消息：%s reply %s "结论"   · 完成后：%s done %s "摘要"\n\n' \
-        "$SELF_BIN" "$(basename "$f" .msg)" "$SELF_BIN" "$me"
+      case "$me" in
+        @*) printf '回复本消息：%s reply %s "结论"   · 完事后可 %s settle %s\n\n' \
+              "$SELF_BIN" "$(basename "$f" .msg)" "$SELF_BIN" "$me" ;;
+        *)  printf '回复本消息：%s reply %s "结论"   · 完成后：%s done %s "摘要"\n\n' \
+              "$SELF_BIN" "$(basename "$f" .msg)" "$SELF_BIN" "$me" ;;
+      esac
       if [ "$ack" = 1 ]; then mkdir -p "$d/.doing"; mv "$f" "$d/.doing/"; fi
     done
   fi
@@ -1475,7 +1551,8 @@ usage() {
                                                 adopt an already running pane
   agent-peers send <peer|@group> <text…> [--kind task|note|question] [--no-push] [--as NAME] [--to MEMBER]
                                                 write to its mailbox and wake it; "-" reads stdin
-                                                @group fans out to every member; --to restricts to listed members
+                                                @group writes one message to the shared group inbox (mail/@group/);
+                                                --to adds mention= and wakes only those members
                                                 (spawn --task with --user marks that task as the user's)
   agent-peers reply <message-id> <text…>             answer a message (sender comes from the file)
   agent-peers done <peer> <summary…>                 report finished to the peer's parent
@@ -1489,8 +1566,8 @@ usage() {
   agent-peers settle <peer>                          mark a peer's claimed mail handled (no reply/done needed)
   agent-peers me [--doing "…"] [--charter "…"]       what you are doing / what you are responsible for
   agent-peers find <words…>                          peers whose name/role/cwd/doing/charter match
-  agent-peers inbox <peer> [--ack]                   print unread mail; --ack claims it into .doing/
-                                                (reply/done settle a claim)
+  agent-peers inbox <peer|@group> [--ack]            print unread mail; --ack claims it into .doing/
+                                                (reply/done settle a claim); @group reads the shared group inbox
   agent-peers close <peer>                           close its pane and unregister
   agent-peers gc                                     drop peers whose pane is gone (refuses without Kero)
   agent-peers doctor                                 check kero, CLI, registry row, installs
