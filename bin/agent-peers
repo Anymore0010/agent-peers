@@ -666,6 +666,7 @@ cmd_group() {
       group_clean "$g" || die "invalid group name: $g (allowed: letters digits . _ -)"
       [ $# -gt 0 ] || die "group create needs at least one member"
       [ ! -f "$(group_file "$g")" ] || die "group already exists: $g (use group add/remove, or delete it first)"
+      [ ! -e "$MAIL/@$g" ] || die "stale shared inbox exists: $MAIL/@$g — move or remove it first"
       for m in "$@"; do [ -n "$(reg_field "$m" 1)" ] || die "no such peer: $m"; done
       mkdir -p "$GROUPS_DIR"
       { for m in "$@"; do printf '%s\n' "$m"; done; } | group_save "$g"
@@ -695,7 +696,21 @@ cmd_group() {
       g="${1:-}"; [ -n "$g" ] || die "usage: agent-peers group delete <group>"
       group_clean "$g" || die "invalid group name: $g (allowed: letters digits . _ -)"
       f="$(group_file "$g")"; [ -f "$f" ] || die "no such group: $g"
-      rm -f "$f"; printf 'deleted group %s\n' "$g"
+      local gd="$MAIL/@$g" arch=""
+      if [ -e "$gd" ]; then
+        mkdir -p "$MAIL/.archive"
+        arch="$MAIL/.archive/@$g.$(date '+%Y%m%dT%H%M%S')"
+        mkdir -p "$arch"
+        # dir rename can fail with EACCES on Windows; copy then remove instead
+        cp -a "$gd/." "$arch/" || die "failed to archive $gd — group left intact"
+      fi
+      rm -f "$f"
+      if [ -n "$arch" ]; then
+        rm -rf "$gd" || die "group deleted and archived at $arch, but failed to remove $gd"
+        printf 'deleted group %s (inbox archived at %s)\n' "$g" "$arch"
+      else
+        printf 'deleted group %s\n' "$g"
+      fi
       ;;
     show|members)
       g="${1:-}"; [ -n "$g" ] || die "usage: agent-peers group show <group>"
@@ -1606,7 +1621,7 @@ usage() {
   agent-peers untrust <peer…>                        remove delegated peers
   agent-peers group create <g> <member…>             define a named member list for @g broadcasts
   agent-peers group add|remove <g> <member…>         edit members
-  agent-peers group show|ls ; group delete <g>       inspect / remove
+  agent-peers group show|ls ; group delete <g>       inspect / remove (delete archives mail/@<g> to mail/.archive/)
                                                 send @g "…" broadcasts; send @g --to m1,m2 "…" targets members
 
 send flags: --kind task|note|question, --user (authority: user), --replace (supersede your

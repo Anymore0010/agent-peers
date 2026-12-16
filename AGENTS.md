@@ -175,6 +175,7 @@ $A log worker-1
   时唤醒全部成员；`--to m1,m2` 写 `mention:` 头并只唤醒（@）这些成员。回复
   `reply <id> [--as <成员>] "…"` 发回原发送者（默认用 `whoami_name`，非群成员会被拒绝并要求 `--as`）；
   `group create` 拒绝同名群；`push/redeliver/inflight/settle @群` 可用，`done @群` 被拒绝。
+  `group delete @群` 会把共享收件箱归档到 `mail/.archive/@群.<ts>/`（同名重建不复活旧消息；残留 `mail/@群` 时 `group create` 拒绝）。
 - **同名 spawn 被拒**：`spawn` 发现同名活行会报错，`--replace` 才先关旧 pane 再起（防一条消息分给两个 pane）。
 - **`gc` 需要 Kero 可达**：否则所有 pane 都会判 `gone`，`gc` 直接拒绝而不是清空注册表。
 - **未读队列**：邮件按到达顺序排队，可积压多条；状态只在对方读时统一改变（`inbox --ack`
