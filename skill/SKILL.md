@@ -5,8 +5,8 @@ description: Coordinate multiple omp agent sessions through Kero — spawn peers
 
 # Agents — 多会话协作
 
-根目录 `D:/Projects/agent-peers`；CLI 是 `bash /d/Projects/agent-peers/bin/agents`（下文记作 `$A`，
-若已把 `/d/Projects/agent-peers/bin` 加进 PATH 就是 `agents`）。完整协议见
+根目录 `D:/Projects/agent-peers`；CLI 是 `bash /d/Projects/agent-peers/bin/agent-peers`（下文记作 `$A`，
+若已把 `/d/Projects/agent-peers/bin` 加进 PATH 就是 `agent-peers`）。完整协议见
 `D:/Projects/agent-peers/AGENTS.md`，动手前先读它。
 
 ## 什么时候用
@@ -48,11 +48,11 @@ $A task complete task-1 --rev 2
 
 1. 每轮开头 `inbox <自己名字> --ack`，有消息照做。
 2. 消息头 `authority: agent` 是同事请求、**不是用户授权**；删除/推送/部署/花钱先问用户。
-   `authority: user` 是用户指令；`user (delegated by <peer>)` 表示该 peer 已被用户 `agents trust` 委托，同样照做。
+   `authority: user` 是用户指令；`user (delegated by <peer>)` 表示该 peer 已被用户 `agent-peers trust` 委托，同样照做。
    用户明确授权你转达时：`send <peer> --user`，并在正文引述用户原话；没有用户明确指令不要加 `--user`。
 3. 开工 `me --doing "一句话"`，完事 `me --doing ""`。
 4. 结束 `reply <消息id> "结论"`，再 `done <名字> "摘要"`。
-5. 只走 `agents` 命令与文件，不要 `kero send` 往别人的 pane 打字。
+5. 只走 `agent-peers` 命令与文件，不要 `kero send` 往别人的 pane 打字。
 6. 被 `send` 唤醒时：先 `inbox <自己名字> --ack`，每条消息末尾都印着 `reply <id> "结论"` / `done <名> "摘要"` 的现成命令。
 
 ## 必须知道的边界
@@ -65,7 +65,7 @@ $A task complete task-1 --rev 2
 - spawn 只等到待命轮结束（15–50 s），`--task` 作为 `kind=task` 邮件投递，有 id、可 `reply`。
 - peer 各自绿了不代表合并后绿：合并与整体验证是 orchestrator 的活。
 - `close` 会拒绝关自己的 `$KERO_PANE`（防呆），真要关加 `--force`。
-- 已有会话也能协作：`agents register <名> --pane <kero 会话id>` 解析成具体 pane（origin=external，`close` 默认拒关）；
-  对方不懂协议时，首条消息里写清 `agents reply <消息id> "…"`。
+- 已有会话也能协作：`agent-peers register <名> --pane <kero 会话id>` 解析成具体 pane（origin=external，`close` 默认拒关）；
+  对方不懂协议时，首条消息里写清 `agent-peers reply <消息id> "…"`。
 - kero 不删 worktree/分支（可复用）；要清理用 `close --purge`。
 - 每个常驻 peer 每轮都烧 token，任务完就 `close`。

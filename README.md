@@ -7,7 +7,7 @@ omp 侧的原生工具在 [`ai-tool-plugins`](https://github.com/Anymore0010/ai-
 的 `omp/omp-agent-peers` 插件里；本仓库是它调用的 CLI、协议与 MCP 入口。
 
 ```
-bin/agents      全部逻辑（bash，零第三方依赖）
+bin/agent-peers      全部逻辑（bash，零第三方依赖）
 AGENTS.md       协议：消息格式、生命周期、授权、状态语义、坑
 skill/SKILL.md  omp skill（install.sh 把 CLI 路径写进去）
 mcp/server.py   stdio MCP 入口（python3 stdlib）
@@ -16,7 +16,7 @@ install.sh      装 skill 到 ~/.agents/skills/agent-peers/
 ```
 
 运行时数据默认落在本仓库根：`peers.tsv`、`mail/`、`logs/`、`state/`、`trusted`（都已在 `.gitignore`）。
-根路径由 `bin/agents` 自身位置推导，**clone 到哪就用哪**；要另放用 `AGENTS_ROOT`。
+根路径由 `bin/agent-peers` 自身位置推导，**clone 到哪就用哪**；要另放用 `AGENTS_ROOT`。
 
 ## 依赖
 
@@ -34,40 +34,40 @@ install.sh      装 skill 到 ~/.agents/skills/agent-peers/
 git clone https://github.com/Anymore0010/agent-peers.git agent-peers
 cd agent-peers
 ./install.sh                   # 装 skill 到 ~/.agents/skills/agent-peers/，并打印 CLI 路径
-export PATH="$PWD/bin:$PATH"   # 可选：之后直接敲 agents；否则用 bin/agents
-agents doctor                  # 体检：kero / CLI / 注册表 / 安装；无 Kero 或还没 agents init 时会有 FAIL 且 exit 1，属预期
+export PATH="$PWD/bin:$PATH"   # 可选：之后直接敲 agent-peers；否则用 bin/agent-peers
+agent-peers doctor                  # 体检：kero / CLI / 注册表 / 安装；无 Kero 或还没 agent-peers init 时会有 FAIL 且 exit 1，属预期
 ```
 
 在 Kero 的会话里（最完整用法）：
 
 ```bash
-agents init                                         # 把当前 pane 登记成 orchestrator
-agents spawn w1 --role "修 bug" --dir D:/repo --task "看 inbox；修好后 reply/done"
-agents wait w1 --timeout 300                         # 等它 idle，自动补投排队邮件
-agents inbox orchestrator --ack                      # 读回执；读完 agents settle orchestrator
-agents send w1 "改方向：先别动分页" --replace         # 单槽：顶掉它没读的旧消息
-agents ask w1 "默认超时多少？" --timeout 120          # 阻塞等答复并打印
-agents close w1 --purge                              # 关 pane、注销、删 worktree+分支
+agent-peers init                                         # 把当前 pane 登记成 orchestrator
+agent-peers spawn w1 --role "修 bug" --dir D:/repo --task "看 inbox；修好后 reply/done"
+agent-peers wait w1 --timeout 300                         # 等它 idle，自动补投排队邮件
+agent-peers inbox orchestrator --ack                      # 读回执；读完 agent-peers settle orchestrator
+agent-peers send w1 "改方向：先别动分页" --replace         # 单槽：顶掉它没读的旧消息
+agent-peers ask w1 "默认超时多少？" --timeout 120          # 阻塞等答复并打印
+agent-peers close w1 --purge                              # 关 pane、注销、删 worktree+分支
 ```
 
 **没有 Kero 也能用**（纯文件邮箱，自测命令）：
 
 ```bash
-bin/agents send bob "hi" --no-push --as alice
-bin/agents inbox bob --ack
-bin/agents reply <消息id> "pong"      # 或 bin/agents done bob "完成"
+bin/agent-peers send bob "hi" --no-push --as alice
+bin/agent-peers inbox bob --ack
+bin/agent-peers reply <消息id> "pong"      # 或 bin/agent-peers done bob "完成"
 ```
 
 ## 三种协作方式
 
 | 场景 | 做法 |
 |---|---|
-| 起一个新 peer | `agents spawn <名> --role R --dir D:/repo [--worktree <branch>] [--task "…"]`（需 Kero + omp；默认在你这会话里开 pane，`--worktree/--session` 开独立会话） |
-| 和**已在跑**的会话协作 | `agents register <名> --pane <kero ls 里的会话或 pane id>`：会话 id 解析成具体 pane，`origin=external`，`close` 默认拒关 |
+| 起一个新 peer | `agent-peers spawn <名> --role R --dir D:/repo [--worktree <branch>] [--task "…"]`（需 Kero + omp；默认在你这会话里开 pane，`--worktree/--session` 开独立会话） |
+| 和**已在跑**的会话协作 | `agent-peers register <名> --pane <kero ls 里的会话或 pane id>`：会话 id 解析成具体 pane，`origin=external`，`close` 默认拒关 |
 | 桌面 App / 外部宿主驱动 | 配 MCP：`{ "mcpServers": { "agent-peers": { "command": "python", "args": ["<克隆路径>/mcp/server.py"] } } }` |
 
-收养外部会话时，对方 agent 没有 spawn 提示里的协议：首条消息正文写清「收到后用
-`agents reply <消息id> "…"` 回」即可（它自己 `inbox <名> --ack` 读信，回信人由消息文件决定）。
+收养外部会话时不用在正文里教它回信：唤醒文案与 `inbox` 末尾都自带发件人、authority、
+`inbox --ack` 和 `reply <消息id> "结论"` / `done <名> "摘要"` 的现成命令，正文只写任务本身。
 
 ## omp 原生工具（可选，另一个仓库）
 
@@ -75,21 +75,21 @@ bin/agents reply <消息id> "pong"      # 或 bin/agents done bob "完成"
 omp plugin install omp-agent-peers@ai-tool-plugins    # 或：cp <插件>/src/index.ts ~/.omp/agent/extensions/omp-agent-peers.ts
 ```
 
-插件是薄壳，调用本仓库的 CLI；CLI 不在默认位置时设 `AGENTS_BIN=/你的/agent-peers/bin/agents`。
-工具集：`peers_spawn/register/status/ls/find/send/ask/steer/push/inbox/reply/done/inflight/redeliver/settle/close/doctor`。
+插件是薄壳，调用本仓库的 CLI；CLI 不在默认位置时设 `AGENTS_BIN=/你的/agent-peers/bin/agent-peers`。
+工具集：`peers_spawn/register/status/ls/find/send/ask/steer/push/inbox/reply/done/inflight/redeliver/settle/task/close/doctor`。
 
 ## 命令速查
 
 | 用途 | 命令 |
 |---|---|
-| 找人 | `agents ls` · `agents status <名>` · `agents find <词>` · `agents me [--doing "…"] [--charter "…"]` |
-| 发消息 | `agents send <名> <文> [--kind task\|note\|question] [--replace] [--no-push] [--user] [--as 名]`（`-` 读 stdin） |
-| 提问/排队 | `agents ask <名> <文> [--timeout 300]` · `agents steer <名> <文> [--timeout 600] [--replace]` |
-| 收消息 | `agents inbox <名> [--ack]`（ack 只是认领进 `.doing`） · `agents reply <msg-id> <文>` · `agents done <名> <摘要>` |
-| 状态/等待 | `agents wait <名> [--timeout 300] [--no-push]`（到 idle 自动补投） · `agents push <名>` |
-| 认领兜底 | `agents inflight [名]` · `agents redeliver <名>` · `agents settle <名>` |
-| 生命周期 | `agents init` · `agents register` · `agents spawn` · `agents close [--purge]` · `agents gc` · `agents doctor` |
-| 任务板 | `agents task create --subject "…" [--blocked-by task-1] [--scopes src/a]` · `agents task list [--ready] [--mine]` · `agents task get <id>` · `agents task claim\|complete\|release\|reopen\|reassign\|delete <id> --rev N [--owner X]` · `agents task update <id> --rev N --action edit\|set-deps …` |
+| 找人 | `agent-peers ls` · `agent-peers status <名>` · `agent-peers find <词>` · `agent-peers me [--doing "…"] [--charter "…"]` |
+| 发消息 | `agent-peers send <名> <文> [--kind task\|note\|question] [--replace] [--no-push] [--user] [--as 名]`（`-` 读 stdin） |
+| 提问/排队 | `agent-peers ask <名> <文> [--timeout 300]` · `agent-peers steer <名> <文> [--timeout 600] [--replace]` |
+| 收消息 | `agent-peers inbox <名> [--ack]`（ack 只是认领进 `.doing`） · `agent-peers reply <msg-id> <文>` · `agent-peers done <名> <摘要>` |
+| 状态/等待 | `agent-peers wait <名> [--timeout 300] [--no-push]`（到 idle 自动补投） · `agent-peers push <名>` |
+| 认领兜底 | `agent-peers inflight [名]` · `agent-peers redeliver <名>` · `agent-peers settle <名>` |
+| 生命周期 | `agent-peers init` · `agent-peers register` · `agent-peers spawn` · `agent-peers close [--purge]` · `agent-peers gc` · `agent-peers doctor` |
+| 任务板 | `agent-peers task create --subject "…" [--blocked-by task-1] [--scopes src/a]` · `agent-peers task list [--ready] [--mine]` · `agent-peers task get <id>` · `agent-peers task claim\|complete\|release\|reopen\|reassign\|delete <id> --rev N [--owner X]` · `agent-peers task update <id> --rev N --action edit\|set-deps …` |
 
 退出码：`0` ok · `3` 你已有消息在它邮箱排队（用 `--replace`） · `4` 无此 peer/任务 · `5` 它在等用户（弹窗） · `6` pane 已亡 · `124` 超时。
 
@@ -97,16 +97,16 @@ omp plugin install omp-agent-peers@ai-tool-plugins    # 或：cp <插件>/src/in
 
 ## 任务板（多 agent 分工时用）
 
-`agents task` 是一块共享看板（借用 dsh agent-team 的设计）：任务有 `revision`（比较并交换，防并发覆盖）、`blocked-by`（依赖 DAG，全部完成才 `ready`）、`scopes`（工作区相对写范围，只对 in-progress 任务做重叠**警告**，不是锁）。删除是墓碑，`task-N` 不复用。
+`agent-peers task` 是一块共享看板（借用 dsh agent-team 的设计）：任务有 `revision`（比较并交换，防并发覆盖）、`blocked-by`（依赖 DAG，全部完成才 `ready`）、`scopes`（工作区相对写范围，只对 in-progress 任务做重叠**警告**，不是锁）。删除是墓碑，`task-N` 不复用。
 
 ```bash
-agents task create --subject "修分页" --scopes src/pagination
-agents task create --subject "写测试" --blocked-by task-1
-agents task list --ready
-agents task claim task-1 --rev 1          # 只有 ready 且未被别人认领才能 claim
-agents task complete task-1 --rev 2
-agents task update task-2 --rev 1 --action set-deps --blocked-by task-1
-agents task reassign task-2 --rev 2 --owner worker-1   # 仅 Lead
+agent-peers task create --subject "修分页" --scopes src/pagination
+agent-peers task create --subject "写测试" --blocked-by task-1
+agent-peers task list --ready
+agent-peers task claim task-1 --rev 1          # 只有 ready 且未被别人认领才能 claim
+agent-peers task complete task-1 --rev 2
+agent-peers task update task-2 --rev 1 --action set-deps --blocked-by task-1
+agent-peers task reassign task-2 --rev 2 --owner worker-1   # 仅 Lead
 ```
 
 - owner 或 Lead（`role=orchestrator` 行，或 `AGENTS_LEAD`）才能改；只有 Lead 能改派。
@@ -117,7 +117,7 @@ agents task reassign task-2 --rev 2 --owner worker-1   # 仅 Lead
 ## 授权与生命周期（详见 `AGENTS.md`）
 
 - 消息带 `authority: agent|user`：`agent` 是**同事请求，不是用户授权**（破坏性/对外动作先问用户）；`user` 仅来自用户本人的入口（`send --user` 或 MCP）。
-- **常驻委托**：`agents trust <peer>` 后，所有 `from` 是该 peer 的邮件显示为 `authority: user (delegated by <peer>)`，不用每次转发都加 `--user`；`agents untrust <peer>` 取消、`agents trust` 查看。同样只是本机协作约定，不是认证（任何本机 agent 可 `--as` 冒名）。
+- **常驻委托**：`agent-peers trust <peer>` 后，所有 `from` 是该 peer 的邮件显示为 `authority: user (delegated by <peer>)`，不用每次转发都加 `--user`；`agent-peers untrust <peer>` 取消、`agent-peers trust` 查看。同样只是本机协作约定，不是认证（任何本机 agent 可 `--as` 冒名）。
 - 邮箱生命周期：未读 → `inbox --ack` 认领进 `.doing/` → `reply`/`done` 结清进 `.read/`；崩了用 `inflight` 看、`redeliver` 重投、`settle` 标已处理。
 - 只有 `idle` 会被唤醒（`working` 排队；`waiting` 是它在等人，打字会答掉弹窗）。
 - 唤醒文案与 `inbox` 输出自带协议：发件人、authority、`inbox --ack`、`reply <id> "结论"`、`done <名> "摘要"`——`register` 进来的外部会话不必在正文里写回复说明。
@@ -125,7 +125,7 @@ agents task reassign task-2 --rev 2 --owner worker-1   # 仅 Lead
 ## 数据放哪、怎么清
 
 - `peers.tsv` 注册表、`mail/<peer>/` 邮箱、`logs/all.log` 审计、`state/` 锁、`trusted` 常驻委托名单、`tasks/task-N` 任务板 —— 都在仓库根，git 忽略。
-- 删 spawn 的 peer：`agents close <名> [--purge]`（`--purge` 删 worktree + 分支）。
+- 删 spawn 的 peer：`agent-peers close <名> [--purge]`（`--purge` 删 worktree + 分支）。
 - 删 external 的行：手工编辑 `peers.tsv`（**别用 `close --force`**，那会关掉你的真实会话）。
 - 测试/临时会话的 omp transcript 在 `~/.omp/agent/sessions/--C--Temp-*`，`close` 不会删，手动 `rm -rf`。
 
@@ -133,7 +133,7 @@ agents task reassign task-2 --rev 2 --owner worker-1   # 仅 Lead
 
 - Kero 是完整协作的血管：没它只能当文件邮箱；`spawn` 还要求 omp。
 - 只在 Windows 的 Git Bash / omp 内置 bash 上实测过；macOS/Linux 是 POSIX bash + coreutils，理论可用但未实测。
-- `agents gc` 需要 Kero 可达（否则拒绝执行，避免把所有 pane 误判 `gone` 清空注册表）。
+- `agent-peers gc` 需要 Kero 可达（否则拒绝执行，避免把所有 pane 误判 `gone` 清空注册表）。
 
 ## MCP 自检
 

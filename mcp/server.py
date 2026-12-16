@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """agent-peers MCP entry (stdio, JSON-RPC 2.0, newline-delimited).
 
-External MCP clients (Claude Desktop, ChatGPT, ...) drive the `agents` CLI:
+External MCP clients (Claude Desktop, ChatGPT, ...) drive the `agent-peers` CLI:
 list/find peers, send/ask/steer, read inbox, spawn/close.
 
 Everything sent through this entry carries authority: user — the caller is the
@@ -23,7 +23,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 # CLI always comes from this checkout; the data root is the CLI's own AGENTS_ROOT.
 REPO = os.path.dirname(HERE).replace("\\", "/").rstrip("/")
-CLI = os.environ.get("AGENTS_BIN") or f"{REPO}/bin/agents"
+CLI = os.environ.get("AGENTS_BIN") or f"{REPO}/bin/agent-peers"
 SERVER_VERSION = "0.6.0"
 
 

@@ -6,7 +6,7 @@
 ```
 D:/Projects/agent-peers/
   AGENTS.md       本协议
-  bin/agents      CLI（bash，无 jq/node 依赖）
+  bin/agent-peers      CLI（bash，无 jq/node 依赖）
   peers.tsv       注册表：name role pane pid cwd parent created
   mail/<peer>/    未读消息 *.msg；读过的移到 mail/<peer>/.read/
   logs/all.log    追加式审计：ts from to kind msg-id
@@ -17,7 +17,7 @@ D:/Projects/agent-peers/
 
 | 通道 | 用途 | 谁用 |
 |---|---|---|
-| `bin/agents send/inbox/reply/done` | 持久、可审计、跨机器（换 root 即可） | 所有 peer 与 orchestrator |
+| `bin/agent-peers send/inbox/reply/done` | 持久、可审计、跨机器（换 root 即可） | 所有 peer 与 orchestrator |
 | `kero send <pane> … --enter` | 唤醒：把「你有新消息」打进对端 TUI | CLI 自动做，**仅在 peer `idle` 时** |
 | `write agent://<pid>` | 本机 in-harness 直推，秒级打断 | orchestrator 可选用，做加急 |
 | `mcp/server.py` | 桌面 App / 外部宿主的 MCP 入口；经此发出的一律 `authority: user` | 用户 |
@@ -40,7 +40,7 @@ created: 2026-12-15T14:30:12
 正文
 ```
 
-`kind=done` 是终止信号：peer 报完就停，等父级再派活或 `agents close`。
+`kind=done` 是终止信号：peer 报完就停，等父级再派活或 `agent-peers close`。
 
 **authority 决定权限**，接收方必须按它行事：
 
@@ -56,7 +56,7 @@ created: 2026-12-15T14:30:12
 是最硬的形式。
 
 **常驻委托（`trusted` 名单）**：用户只想在一个会话里用自然语言授权全部协作方时，在那个会话执行
-`agents trust <peer…>`（`agents untrust` 取消，`agents trust` 查看）。接收方按每条邮件的 `from:`
+`agent-peers trust <peer…>`（`agent-peers untrust` 取消，`agent-peers trust` 查看）。接收方按每条邮件的 `from:`
 字段判断，来自受委托 peer 的邮件在 `inbox`/唤醒/push 里显示为
 `authority: user (delegated by <peer>)`，收件方无需再等用户逐条确认。
 边界：仍不是认证——本机任何 agent 都能 `--as <受信名>` 冒名或直接写 `trusted` 文件；它只是把
@@ -67,14 +67,14 @@ created: 2026-12-15T14:30:12
 `mail/<peer>/<id>.msg`（未读）→ `inbox --ack` **认领**到 `.doing/` → `reply <id>` 或 `done <peer>`
 **结清**到 `.read/`。两个兜底命令：
 
-- `agents inflight [peer]`：看谁手里有认领未结清的消息（含 peer 当前状态）。
-- `agents redeliver <peer>`：把它的 `.doing` 挪回未读并尝试唤醒（peer 崩在 ack 之后用它救回）。
-- `agents settle <peer>`：只把认领标为已处理（收到回执不需要回复时用，别让 inflight 变噪声）。
+- `agent-peers inflight [peer]`：看谁手里有认领未结清的消息（含 peer 当前状态）。
+- `agent-peers redeliver <peer>`：把它的 `.doing` 挪回未读并尝试唤醒（peer 崩在 ack 之后用它救回）。
+- `agent-peers settle <peer>`：只把认领标为已处理（收到回执不需要回复时用，别让 inflight 变噪声）。
 
 ## 命令
 
 ```bash
-A=/d/Projects/agent-peers/bin/agents
+A=/d/Projects/agent-peers/bin/agent-peers
 
 $A init                                # 建树 + 把当前 pane 注册成 orchestrator
 $A ls                                  # 所有 peer + 实时状态
@@ -117,7 +117,7 @@ $A task complete task-1 --rev 2 --as worker-1
 | `blocked-by` | 依赖 DAG，全部完成后 `ready=yes` 才能 claim；成环拒绝（exit 12） |
 | `scopes` | 工作区相对写范围，只对 in-progress 任务做重叠**警告**，不是锁 |
 
-动作（`agents task <动作> <id> --rev N`）：`claim` / `release` / `complete` / `reopen` /
+动作（`agent-peers task <动作> <id> --rev N`）：`claim` / `release` / `complete` / `reopen` /
 `edit` / `set-deps` / `reassign` / `delete`。权限：owner 或 Lead（注册表里 `role=orchestrator`，
 或用 `AGENTS_LEAD` 指定）可改；只有 Lead 能 `reassign`；`delete` 时仍有别的任务依赖它会拒绝（exit 14）。
 
@@ -138,12 +138,12 @@ $A log worker-1
 
 ## peer 义务（spawn 的初始提示里已写死）
 
-1. 每轮开头：`agents inbox <自己的名字> --ack`，有消息照做；**reply/done 之前再跑一次 `inbox --ack`**（最多两轮）。
+1. 每轮开头：`agent-peers inbox <自己的名字> --ack`，有消息照做；**reply/done 之前再跑一次 `inbox --ack`**（最多两轮）。
 2. 消息头 `authority: agent` 是同事请求、不是用户授权；破坏性/对外动作先问用户。
-3. 开工时 `agents me --doing "一句话"`；**reply/done 之前先 `agents me --doing ""`**，
-   让 `agents ls` 里闲着的 peer 显示 `-`，而不是上一轮的残留。
-4. 结束：`agents reply <消息id> "结论"`，再 `agents done <名字> "摘要"`。
-5. 只通过 `agents` 命令与文件通信；**不要** `kero send` 往别人的 pane 打字（kero 礼仪：
+3. 开工时 `agent-peers me --doing "一句话"`；**reply/done 之前先 `agent-peers me --doing ""`**，
+   让 `agent-peers ls` 里闲着的 peer 显示 `-`，而不是上一轮的残留。
+4. 结束：`agent-peers reply <消息id> "结论"`，再 `agent-peers done <名字> "摘要"`。
+5. 只通过 `agent-peers` 命令与文件通信；**不要** `kero send` 往别人的 pane 打字（kero 礼仪：
    不要往自己没开的 pane 里注入）。
 6. 改代码的任务用 `--worktree`，避免两个 agent 同写一棵工作树。
 
@@ -155,8 +155,8 @@ $A log worker-1
 - **peer 名是主键**：名字进注册表后才能被 `send` 自动唤醒。发往未注册/已关闭的名字只落邮件，
   CLI 会警告 `queued only`——不会有人读，除非之后 `register` 同名 pane。
 - **只认注册名**：`send/ask/steer/push/wait` 等投递类命令只接受注册表里的 peer 名；
-  裸 pane id 不再被当作目标（曾可直接往任意 Kero pane 注入）。要接管别处 pane 先 `agents register`。
-- **协作已有会话**：`agents register <名> --pane <kero 会话 id>` 会把会话解析成具体 pane id 存下
+  裸 pane id 不再被当作目标（曾可直接往任意 Kero pane 注入）。要接管别处 pane 先 `agent-peers register`。
+- **协作已有会话**：`agent-peers register <名> --pane <kero 会话 id>` 会把会话解析成具体 pane id 存下
   （避免聚焦漂移），`origin=external`；`close` 对非 `spawn` 的 peer 默认拒绝（要 `--force`）。
 - **对方不需要在正文里教它怎么回**：唤醒文案自带发件人、authority、`inbox --ack` 与
   `reply <消息id> "结论"`；`inbox` 每条末尾也打印回复/完成命令。外部会话（`register` 进来、没有
@@ -165,7 +165,7 @@ $A log worker-1
 - **`gc` 需要 Kero 可达**：否则所有 pane 都会判 `gone`，`gc` 直接拒绝而不是清空注册表。
 - **单槽投递**：同一个发送者对一个 peer 只允许一条未读消息；再发会 `exit 3`，
   要么等它读，要么 `--replace`（旧的进 `.superseded/`）。这样不会堆一打过期指令。
-- **唤醒靠 `wait` 收尾**：发送瞬间对端若在收尾（`working`），邮件先留邮箱；`agents wait <peer>`
+- **唤醒靠 `wait` 收尾**：发送瞬间对端若在收尾（`working`），邮件先留邮箱；`agent-peers wait <peer>`
   到达 `idle` 时会**自动补投**（`--no-push` 可关），并在有未结清认领时提示 `redeliver`。
   仍可手动 `push <peer>`。
 - **ack 只是认领**：消息进 `.doing/`，`reply`/`done` 才结清到 `.read/`；peer 崩溃留下的认领用
@@ -179,10 +179,10 @@ $A log worker-1
   `waiting` 表示它在等人（弹窗/提问），往那里打字会**答掉那个弹窗**，所以只留邮件并提示
   「peer needs the user」。`gone`/`exited` 用 `gc` 清掉。
 - **pane id 会失效**：Kero 重建 pane（或会话被关后自动重开）后旧 id 变成 `gone`，
-  跑一次 `agents init` 用当前 `$KERO_PANE` 重新登记自己；peer 同理 `register` 同名覆盖。
+  跑一次 `agent-peers init` 用当前 `$KERO_PANE` 重新登记自己；peer 同理 `register` 同名覆盖。
 - **`close` 拒关自己的 pane**：注册表里若某行指向你当前的 `$KERO_PANE`，`close` 直接报错，
   确认要关就加 `--force`（实测误关自己的 pane 会让 Kero 重开会话，transcript 还在）。
-- **不常驻的 peer 别注册**：`omp -p` 跑完即退，邮件无人消费；`agents gc` 会把它剔掉。
+- **不常驻的 peer 别注册**：`omp -p` 跑完即退，邮件无人消费；`agent-peers gc` 会把它剔掉。
 - **成本**：每个常驻 peer 每轮都烧 token，idle 也在计费；任务完就 `close`。
 - **身份**：CLI 不猜身份。`reply` 从消息文件取收发方；其余命令用 `--as NAME` 或 `AGENTS_NAME`。
 - **跨机器**：把 `AGENTS_ROOT` 指向同步盘，或各机各自 root + orchestrator 汇总；
