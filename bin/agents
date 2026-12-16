@@ -1209,16 +1209,8 @@ cmd_inbox() {
         user-delegated) printf 'authority: user (delegated by %s)\n' "$from" ;;
         *) printf 'authority: agent\n' ;;
       esac
-      if [ "$eff" = user-delegated ]; then
-        # never show a raw "authority: agent" line next to the delegated verdict
-        awk -v repl="authority: user (delegated by $from)" '
-          !done && /^authority:/ { print repl; next }
-          { print }
-          /^---$/ { done=1 }
-        ' "$f"
-      else
-        cat "$f"
-      fi
+      # the verdict line above is the only authority shown; drop the raw header field
+      awk '!done && /^authority:/ { next } { print } /^---$/ { done=1 }' "$f"
       printf '\n'
       printf '回复本消息：%s reply %s "结论"   · 完成后：%s done %s "摘要"\n\n' \
         "$SELF_BIN" "$(basename "$f" .msg)" "$SELF_BIN" "$me"
