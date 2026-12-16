@@ -57,8 +57,9 @@ def main():
 
         listed = rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         tools = [t["name"] for t in listed.get("result", {}).get("tools", [])]
-        check("tools/list has peers_ls/peers_send/peers_steer",
-              all(t in tools for t in ("peers_ls", "peers_send", "peers_ask", "peers_steer", "peers_spawn")),
+        check("tools/list has peers_ls/peers_send/peers_steer/peers_task",
+              all(t in tools for t in ("peers_ls", "peers_send", "peers_ask", "peers_steer",
+                                       "peers_spawn", "peers_task")),
               str(tools))
 
         ls = rpc({"jsonrpc": "2.0", "id": 3, "method": "tools/call",

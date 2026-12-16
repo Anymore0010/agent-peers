@@ -96,7 +96,32 @@ $A inbox orchestrator --ack            # 读回执并归档
 $A reply <msg-id> "已修复，44 tests OK"
 $A done worker-1 "分页修复完成"
 $A status worker-1
+
+# 共享任务板（revision CAS + 依赖 DAG + 写范围提示）
+$A task create --subject "修分页" --scopes src/pagination --as orchestrator
+$A task create --subject "写测试" --blocked-by task-1
+$A task list ; $A task get task-1
+$A task claim task-1 --rev 1 --as worker-1      # 就绪才能认领；owner 或 Lead 才能改
+$A task complete task-1 --rev 2 --as worker-1
 ```
+
+## 任务板（可选，多 agent 分工时用）
+
+一条任务 = `tasks/task-N` 文件（header + 描述正文），每次改动 `revision + 1`：
+
+| 字段 | 说明 |
+|---|---|
+| `revision` | CAS 前置条件；`--rev` 过期报 stale（exit 7） |
+| `status` | `pending` → `in_progress` → `completed`，删除留墓碑 `deleted` |
+| `owner` | 认领者名字；`-` 表示无人 |
+| `blocked-by` | 依赖 DAG，全部完成后 `ready=yes` 才能 claim；成环拒绝（exit 12） |
+| `scopes` | 工作区相对写范围，只对 in-progress 任务做重叠**警告**，不是锁 |
+
+动作（`agents task <动作> <id> --rev N`）：`claim` / `release` / `complete` / `reopen` /
+`edit` / `set-deps` / `reassign` / `delete`。权限：owner 或 Lead（注册表里 `role=orchestrator`，
+或用 `AGENTS_LEAD` 指定）可改；只有 Lead 能 `reassign`；`delete` 时仍有别的任务依赖它会拒绝（exit 14）。
+
+**任务变化不会唤醒任何 peer**——要让谁动，就 `send`/`steer` 一封信。
 
 `spawn` 只等到 peer 的**待命轮**结束就返回（不跑任务），`--task` 随后作为一封
 `kind=task` 邮件投递：有 id、进 `logs/all.log`、对端能用 `reply` 引用。实测起一个 peer 约 15–40 s。
@@ -122,6 +147,9 @@ $A log worker-1
 
 ## 约定与坑
 
+- **任务板是协作索引，不是锁**：`scopes` 只做重叠警告（Bash/格式化器可绕过），`blocked-by`
+  只保证 `claim` 顺序；任务状态变化不唤醒 peer，也不产生邮箱消息。
+- **id 不复用**：删除是墓碑，`task-N` 序号只增；`AGENTS_TASK_MAX`（默认 256）限制存活任务数。
 - **peer 名是主键**：名字进注册表后才能被 `send` 自动唤醒。发往未注册/已关闭的名字只落邮件，
   CLI 会警告 `queued only`——不会有人读，除非之后 `register` 同名 pane。
 - **只认注册名**：`send/ask/steer/push/wait` 等投递类命令只接受注册表里的 peer 名；

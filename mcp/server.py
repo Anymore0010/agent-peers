@@ -21,9 +21,10 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = (os.environ.get("AGENTS_ROOT") or os.path.dirname(HERE)).replace("\\", "/").rstrip("/")
-CLI = os.environ.get("AGENTS_BIN") or f"{ROOT}/bin/agents"
-SERVER_VERSION = "0.5.0"
+# CLI always comes from this checkout; the data root is the CLI's own AGENTS_ROOT.
+REPO = os.path.dirname(HERE).replace("\\", "/").rstrip("/")
+CLI = os.environ.get("AGENTS_BIN") or f"{REPO}/bin/agents"
+SERVER_VERSION = "0.6.0"
 
 
 def _bash():
@@ -131,6 +132,19 @@ def tool_specs():
              {"peer": {"type": "string"}, "purge": {"type": "boolean"}}, ["peer"]),
         spec("peers_done", "Report a peer finished to its parent.",
              {"peer": {"type": "string"}, "summary": {"type": "string"}}, ["peer", "summary"]),
+        spec("peers_task",
+             "Shared task board (revision CAS + blockedBy DAG + advisory write scopes). action=create|list|get|"
+             "claim|release|complete|reopen|edit|set-deps|reassign|delete; task_id and rev (current revision) are "
+             "required for transitions; task changes never wake a peer — send a message for that.",
+             {"action": {"type": "string",
+                         "enum": ["create", "list", "get", "claim", "release", "complete", "reopen",
+                                  "edit", "set-deps", "reassign", "delete"]},
+              "task_id": {"type": "string"}, "rev": {"type": "number"},
+              "subject": {"type": "string"}, "text": {"type": "string"},
+              "blocked_by": {"type": "string"}, "scopes": {"type": "string"},
+              "owner": {"type": "string"}, "status": {"type": "string"},
+              "ready": {"type": "boolean"}, "mine": {"type": "boolean"}},
+             ["action"]),
         spec("peers_doctor", "Self-check the peer setup: kero on PATH, Kero reachable, CLI, state, registry row."),
     ]
 
@@ -200,6 +214,41 @@ def call_tool(name, args):
             argv.append("--purge")
     elif name == "peers_done":
         argv = ["done", a["peer"], a["summary"]]
+    elif name == "peers_task":
+        action = a["action"]
+        argv = ["task", action]
+        if a.get("task_id"):
+            argv.append(a["task_id"])
+        argv += ["--as", caller]
+        if action == "create":
+            argv += ["--subject", a.get("subject") or ""]
+            if a.get("text"):
+                argv += ["--desc", a["text"]]
+            if a.get("blocked_by"):
+                argv += ["--blocked-by", a["blocked_by"]]
+            if a.get("scopes"):
+                argv += ["--scopes", a["scopes"]]
+        elif action == "list":
+            if a.get("status"):
+                argv += ["--status", a["status"]]
+            if a.get("ready"):
+                argv.append("--ready")
+            if a.get("mine"):
+                argv.append("--mine")
+        elif action != "get":
+            if a.get("rev") is None:
+                raise ValueError("peers_task: rev is required for transitions")
+            argv += ["--rev", str(int(a["rev"]))]
+            if a.get("subject"):
+                argv += ["--subject", a["subject"]]
+            if a.get("text"):
+                argv += ["--desc", a["text"]]
+            if a.get("scopes") is not None:
+                argv += ["--scopes", a["scopes"]]
+            if a.get("blocked_by") is not None:
+                argv += ["--blocked-by", a["blocked_by"]]
+            if a.get("owner") is not None:
+                argv += ["--owner", a["owner"]]
     elif name == "peers_doctor":
         argv = ["doctor"]
     else:

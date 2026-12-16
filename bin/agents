@@ -18,6 +18,7 @@ REG="$ROOT/peers.tsv"
 MAIL="$ROOT/mail"
 LOGS="$ROOT/logs"
 STATE="$ROOT/state"
+TASKS="$ROOT/tasks"
 SELF_BIN="$BIN/agents"
 
 warn() { printf 'agents: %s\n' "$*" >&2; }
@@ -26,7 +27,7 @@ ts()   { date '+%Y-%m-%dT%H:%M:%S'; }
 kid()  { printf '%s-%04x' "$(date '+%Y%m%dT%H%M%S')" "$((RANDOM % 65536))"; }
 
 ensure() {
-  mkdir -p "$MAIL" "$LOGS" "$STATE" "$BIN" || die "cannot create $ROOT"
+  mkdir -p "$MAIL" "$LOGS" "$STATE" "$BIN" "$TASKS" || die "cannot create $ROOT"
   if [ ! -f "$REG" ]; then
     printf 'name\trole\tpane\tpid\tcwd\tparent\tcreated\tdoing\tcharter\torigin\n' > "$REG"
     return 0
@@ -264,6 +265,383 @@ do_send() { # from to kind reply_to body push [authority] [replace]
         "$to" "$id" >&2
     fi
   fi
+}
+
+# --- task board -------------------------------------------------------------
+# Borrowed from dsh's agent-team design: revision CAS, blockedBy DAG, advisory
+# write scopes, tombstones, claim/complete/reopen/reassign. Flat files only:
+# no daemon, no jq. Task changes never wake a peer — send/wake explicitly.
+TASK_MAX="${AGENTS_TASK_MAX:-256}"
+case "$TASK_MAX" in ''|*[!0-9]*) TASK_MAX=256 ;; esac
+
+task_path() { printf '%s/%s.task' "$TASKS" "$1"; }
+terr() { local c="$1"; shift; warn "$*"; exit "$c"; }
+
+task_field() { # id key
+  local f
+  f="$(task_path "$1")"
+  [ -f "$f" ] || return 1
+  awk -v k="$2" 'done{exit} $0==""{done=1; exit} index($0, k ": ")==1{print substr($0, length(k)+3); exit}' "$f"
+}
+
+task_body() { # id
+  local f
+  f="$(task_path "$1")"
+  [ -f "$f" ] || return 1
+  awk 'body{print} $0==""{body=1}' "$f"
+}
+
+task_owner() { local o; o="$(task_field "$1" owner 2>/dev/null)" || return 1; [ "$o" = "-" ] && o=""; printf '%s' "$o"; }
+task_status() { task_field "$1" status; }
+
+lead_name() {
+  local n=""
+  if [ -n "${AGENTS_LEAD:-}" ]; then printf '%s' "$AGENTS_LEAD"; return 0; fi
+  [ -f "$REG" ] && n="$(awk -F'\t' '$2=="orchestrator" && $1!="" {print $1; exit}' "$REG" 2>/dev/null)"
+  printf '%s' "${n:-$(whoami_name)}"
+}
+
+task_write() { # id rev status owner blocked scopes subject created desc
+  local id="$1" rev="$2" st="$3" owner="$4" blk="$5" sc="$6" subj="$7" cr="$8" desc="$9"
+  local f tmp
+  f="$(task_path "$id")"; tmp="$f.tmp.$$"
+  [ -n "$owner" ] || owner="-"
+  [ -n "$blk" ] || blk="-"
+  [ -n "$sc" ] || sc="-"
+  {
+    printf 'id: %s\nrevision: %s\nstatus: %s\nowner: %s\nblocked-by: %s\nscopes: %s\nsubject: %s\ncreated: %s\nupdated: %s\n\n' \
+      "$id" "$rev" "$st" "$owner" "$blk" "$sc" "$subj" "$cr" "$(ts)"
+    printf '%s' "$desc"
+  } > "$tmp" || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$f"
+}
+
+task_ready() { # every blocker completed
+  local id="$1" blk b st
+  blk="$(task_field "$id" blocked-by 2>/dev/null)" || return 1
+  case "$blk" in ""|-) return 0 ;; esac
+  for b in $(printf '%s' "$blk" | tr ',' ' '); do
+    [ -f "$(task_path "$b")" ] || return 1
+    st="$(task_field "$b" status 2>/dev/null)"
+    [ "$st" = completed ] || return 1
+  done
+  return 0
+}
+
+task_depends_on() { # id target [seen] — does id transitively block on target?
+  local id="$1" target="$2" seen="${3:-}" blk b
+  case ",$seen," in *",$id,"*) return 1 ;; esac
+  seen="$seen$id,"
+  blk="$(task_field "$id" blocked-by 2>/dev/null)" || return 1
+  case "$blk" in ""|-) return 1 ;; esac
+  for b in $(printf '%s' "$blk" | tr ',' ' '); do
+    [ "$b" = "$target" ] && return 0
+    task_depends_on "$b" "$target" "$seen" && return 0
+  done
+  return 1
+}
+
+task_scope_norm() { # one scope -> normalized, or exit 1 when invalid
+  local s="${1//\\//}" seg
+  s="${s#./}"
+  while [ "${s%/}" != "$s" ]; do s="${s%/}"; done
+  [ -n "$s" ] || return 1
+  case "$s" in /*|[A-Za-z]:*) return 1 ;; esac
+  while IFS= read -r seg; do
+    case "$seg" in ''|.|..) return 1 ;; esac
+  done <<< "$(printf '%s' "$s" | tr '/' '\n')"
+  printf '%s' "$s"
+}
+
+task_scope_overlap() {
+  [ "$1" = "$2" ] && return 0
+  case "$1" in "$2"/*) return 0 ;; esac
+  case "$2" in "$1"/*) return 0 ;; esac
+  return 1
+}
+
+task_scope_warn() { # scopes id — advisory only, never a lock
+  local scopes="$1" id="$2" f oid osc s1 s2
+  case "$scopes" in ""|-) return 0 ;; esac
+  for f in "$TASKS"/task-*.task; do
+    [ -e "$f" ] || continue
+    oid="${f##*/}"; oid="${oid%.task}"
+    [ "$oid" = "$id" ] && continue
+    [ "$(task_field "$oid" status 2>/dev/null)" = in_progress ] || continue
+    osc="$(task_field "$oid" scopes 2>/dev/null)"
+    case "$osc" in ""|-) continue ;; esac
+    while IFS= read -r s1; do
+      [ -n "$s1" ] || continue
+      while IFS= read -r s2; do
+        [ -n "$s2" ] || continue
+        if task_scope_overlap "$s1" "$s2"; then
+          warn "write scope '$s1' overlaps $oid's '$s2' (advisory only, not a lock)"
+        fi
+      done <<< "$(printf '%s' "$osc" | tr ',' '\n')"
+    done <<< "$(printf '%s' "$scopes" | tr ',' '\n')"
+  done
+}
+
+task_norm_blockers() { # csv [self] -> normalized csv; returns 4/12/16 on bad input
+  local raw="$1" self="${2:-}" out="" b t
+  case "$raw" in ""|-) printf ''; return 0 ;; esac
+  while IFS= read -r b; do
+    b="$(printf '%s' "$b" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    [ -n "$b" ] || continue
+    [ "$b" = "$self" ] && { warn "task cannot block on itself"; return 12; }
+    [ -f "$(task_path "$b")" ] || { warn "task not found: $b"; return 4; }
+    t="$(task_field "$b" status)"
+    [ "$t" = deleted ] && { warn "task $b is deleted"; return 16; }
+    case ",$out," in *",$b,"*) continue ;; esac
+    out="$out${out:+,}$b"
+  done <<< "$(printf '%s' "$raw" | tr ',' '\n')"
+  printf '%s' "$out"
+}
+
+task_norm_scopes() { # csv -> normalized csv; returns 13 when invalid
+  local raw="$1" out="" s n
+  case "$raw" in ""|-) printf ''; return 0 ;; esac
+  while IFS= read -r s; do
+    s="$(printf '%s' "$s" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    [ -n "$s" ] || continue
+    n="$(task_scope_norm "$s")" || { warn "invalid workspace-relative write scope: $s"; return 13; }
+    case ",$out," in *",$n,"*) continue ;; esac
+    out="$out${out:+,}$n"
+  done <<< "$(printf '%s' "$raw" | tr ',' '\n')"
+  printf '%s' "$out"
+}
+
+task_view() { # id
+  local id="$1" rev st owner blk sc subj body rdy=no
+  [ -f "$(task_path "$id")" ] || return 1
+  rev="$(task_field "$id" revision)"; st="$(task_field "$id" status)"
+  owner="$(task_owner "$id")"; blk="$(task_field "$id" blocked-by)"
+  sc="$(task_field "$id" scopes)"; subj="$(task_field "$id" subject)"
+  [ "$st" = pending ] && task_ready "$id" && rdy=yes
+  printf 'id       %s\nrevision %s\nstatus   %s\nready    %s\nowner    %s\nblocked  %s\nscopes   %s\nsubject  %s\n' \
+    "$id" "$rev" "$st" "$rdy" "${owner:--}" "$blk" "$sc" "$subj"
+  body="$(task_body "$id")"
+  [ -n "$body" ] && printf '\n%s\n' "$body"
+  return 0
+}
+
+cmd_task_create() {
+  local subj="" desc="" blk="" scopes="" as="" f base st n=0 max=0 id count=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --subject) subj="${2:-}"; shift 2 ;;
+      --desc|--description) desc="${2:-}"; shift 2 ;;
+      --blocked-by) blk="${2:-}"; shift 2 ;;
+      --scopes|--write-scopes) scopes="${2:-}"; shift 2 ;;
+      --as) as="${2:-}"; shift 2 ;;
+      *) terr 13 "task create: unknown argument $1" ;;
+    esac
+  done
+  subj="$(printf '%s' "$subj" | tr '\r\n' '  ' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  [ -n "$subj" ] || terr 13 "subject must be non-empty"
+  [ "${#subj}" -le 200 ] || terr 13 "subject exceeds 200 characters"
+  [ "${#desc}" -le 16384 ] || terr 13 "description exceeds 16384 characters"
+  blk="$(task_norm_blockers "$blk" "")" || exit $?
+  scopes="$(task_norm_scopes "$scopes")" || exit $?
+  lock
+  for f in "$TASKS"/task-*.task; do
+    [ -e "$f" ] || continue
+    base="${f##*/}"; base="${base%.task}"
+    n="${base#task-}"
+    case "$n" in ''|*[!0-9]*) continue ;; esac
+    [ "$n" -gt "$max" ] && max="$n"
+    st="$(task_field "$base" status 2>/dev/null)"
+    if [ "$st" = deleted ]; then continue; fi
+    count=$((count + 1))
+  done
+  n=$((max + 1)); id="task-$n"
+  [ "$count" -ge "$TASK_MAX" ] && { unlock; terr 11 "task limit reached ($TASK_MAX live tasks)"; }
+  task_write "$id" 1 pending "" "$blk" "$scopes" "$subj" "$(ts)" "$desc" \
+    || { unlock; terr 1 "cannot write task $id"; }
+  unlock
+  task_scope_warn "$scopes" "$id"
+  printf 'created %s (revision 1)\n' "$id"
+  task_view "$id"
+}
+
+cmd_task_list() {
+  local status="" ready=0 mine=0 as="" self f id st owner subj rdy max=0 n
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --status) status="${2:-}"; shift 2 ;;
+      --ready) ready=1; shift ;;
+      --mine) mine=1; shift ;;
+      --as) as="${2:-}"; shift 2 ;;
+      *) terr 13 "task list: unknown argument $1" ;;
+    esac
+  done
+  self="${as:-$(whoami_name)}"
+  printf '%-8s %-3s %-11s %-5s %-12s %s\n' ID REV STATUS READY OWNER SUBJECT
+  for f in "$TASKS"/task-*.task; do
+    [ -e "$f" ] || continue
+    id="${f##*/}"; id="${id%.task}"
+    st="$(task_field "$id" status)"
+    [ "$st" = deleted ] && continue
+    [ -n "$status" ] && [ "$st" != "$status" ] && continue
+    owner="$(task_owner "$id")"; owner="${owner:--}"
+    [ "$mine" = 1 ] && [ "$owner" != "$self" ] && continue
+    rdy=no
+    [ "$st" = pending ] && task_ready "$id" && rdy=yes
+    [ "$ready" = 1 ] && [ "$rdy" != yes ] && continue
+    subj="$(task_field "$id" subject)"
+    printf '%-8s %-3s %-11s %-5s %-12s %s\n' "$id" "$(task_field "$id" revision)" "$st" "$rdy" "$owner" "$subj"
+  done
+}
+
+cmd_task_get() {
+  local id="${1:-}"
+  [ -n "$id" ] || terr 13 "usage: agents task get <task-id>"
+  [ -f "$(task_path "$id")" ] || terr 4 "task not found: $id"
+  [ "$(task_field "$id" status)" = deleted ] && terr 16 "task $id is deleted"
+  task_view "$id"
+}
+
+cmd_task_update() {
+  local id="" rev="" action="" subject="" desc="" scopes="" blk="" owner="" \
+        scopes_set=0 blk_set=0 owner_set=0 as="" self cur_rev cur_st cur_owner \
+        owner_or_lead=0 new_st new_owner new_blk new_sc new_subj new_desc f base rc
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --rev|--expected-revision) rev="${2:-}"; shift 2 ;;
+      --action) action="${2:-}"; shift 2 ;;
+      --subject) subject="${2:-}"; shift 2 ;;
+      --desc|--description) desc="${2:-}"; shift 2 ;;
+      --scopes|--write-scopes) scopes="${2:-}"; scopes_set=1; shift 2 ;;
+      --blocked-by) blk="${2:-}"; blk_set=1; shift 2 ;;
+      --owner) owner="${2:-}"; owner_set=1; shift 2 ;;
+      --as) as="${2:-}"; shift 2 ;;
+      --) shift; break ;;
+      --*) terr 13 "task update: unknown flag $1" ;;
+      *) if [ -z "$id" ]; then id="$1"; else terr 13 "task update: unexpected argument $1"; fi; shift ;;
+    esac
+  done
+  [ -n "$id" ] || terr 13 "usage: agents task update <task-id> --rev N --action <action>"
+  [ -n "$action" ] || terr 13 "task update requires --action"
+  case "$action" in
+    claim|release|edit|set-deps|complete|reopen|reassign|delete) ;;
+    set_dependencies) action=set-deps ;;
+    *) terr 13 "unknown task action: $action" ;;
+  esac
+  case "$rev" in ''|*[!0-9]*) terr 13 "task update requires --rev <integer> (current revision)" ;; esac
+  self="${as:-$(whoami_name)}"
+  if [ "$action" = edit ]; then
+    [ -n "$subject" ] || [ "$desc" != "" ] || [ "$scopes_set" = 1 ] \
+      || terr 13 "edit requires --subject, --desc or --scopes"
+  fi
+  [ "$action" = set-deps ] && [ "$blk_set" != 1 ] && terr 13 "set-deps requires --blocked-by (use '-' to clear)"
+  lock
+  [ -f "$(task_path "$id")" ] || { unlock; terr 4 "task not found: $id"; }
+  cur_rev="$(task_field "$id" revision)"
+  cur_st="$(task_field "$id" status)"
+  cur_owner="$(task_owner "$id")"
+  [ "$cur_rev" = "$rev" ] || { unlock; terr 7 "stale revision $rev; $id is at revision $cur_rev"; }
+  [ "$cur_st" = deleted ] && { unlock; terr 16 "task $id is deleted"; }
+  [ "$cur_owner" = "$self" ] && owner_or_lead=1
+  [ "$(lead_name)" = "$self" ] && owner_or_lead=1
+  new_st="$cur_st"; new_owner="$cur_owner"
+  new_blk="$(task_field "$id" blocked-by)"; [ "$new_blk" = "-" ] && new_blk=""
+  new_sc="$(task_field "$id" scopes)"; [ "$new_sc" = "-" ] && new_sc=""
+  new_subj="$(task_field "$id" subject)"
+  new_desc="$(task_body "$id")"
+  case "$action" in
+    claim)
+      if [ -n "$cur_owner" ] && [ "$cur_owner" != "$self" ]; then
+        unlock; terr 15 "task $id is owned by $cur_owner"
+      fi
+      [ "$cur_st" = pending ] || { unlock; terr 8 "task $id is $cur_st; claim requires pending"; }
+      task_ready "$id" || { unlock; terr 8 "task $id has unfinished dependencies"; }
+      new_st=in_progress; new_owner="$self"
+      ;;
+    release)
+      [ "$owner_or_lead" = 1 ] || { unlock; terr 10 "release requires the owner or the Lead"; }
+      [ "$cur_st" = in_progress ] || { unlock; terr 9 "only an in-progress task can be released"; }
+      new_st=pending; new_owner=""
+      ;;
+    complete)
+      [ "$owner_or_lead" = 1 ] || { unlock; terr 10 "complete requires the owner or the Lead"; }
+      [ "$cur_st" = in_progress ] || { unlock; terr 9 "only an in-progress task can complete"; }
+      new_st=completed
+      ;;
+    reopen)
+      [ "$owner_or_lead" = 1 ] || { unlock; terr 10 "reopen requires the owner or the Lead"; }
+      [ "$cur_st" = completed ] || { unlock; terr 9 "only a completed task can reopen"; }
+      new_st=pending; new_owner=""
+      ;;
+    edit)
+      [ "$owner_or_lead" = 1 ] || { unlock; terr 10 "edit requires the owner or the Lead"; }
+      if [ -n "$subject" ]; then
+        subject="$(printf '%s' "$subject" | tr '\r\n' '  ' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+        [ -n "$subject" ] || { unlock; terr 13 "subject must be non-empty"; }
+        [ "${#subject}" -le 200 ] || { unlock; terr 13 "subject exceeds 200 characters"; }
+        new_subj="$subject"
+      fi
+      if [ "$desc" != "" ]; then
+        [ "${#desc}" -le 16384 ] || { unlock; terr 13 "description exceeds 16384 characters"; }
+        new_desc="$desc"
+      fi
+      if [ "$scopes_set" = 1 ]; then
+        new_sc="$(task_norm_scopes "$scopes")" || { rc=$?; unlock; exit "$rc"; }
+      fi
+      ;;
+    set-deps)
+      [ "$owner_or_lead" = 1 ] || { unlock; terr 10 "set-deps requires the owner or the Lead"; }
+      new_blk="$(task_norm_blockers "$blk" "$id")" || { rc=$?; unlock; exit "$rc"; }
+      for base in $(printf '%s' "$new_blk" | tr ',' ' '); do
+        task_depends_on "$base" "$id" && { unlock; terr 12 "dependency cycle: $base already blocks on $id"; }
+      done
+      ;;
+    reassign)
+      [ "$(lead_name)" = "$self" ] || { unlock; terr 17 "only the Team Lead can reassign tasks"; }
+      case "$cur_st" in pending|in_progress) ;; *) unlock; terr 9 "only a pending or in-progress task can be reassigned" ;; esac
+      if [ "$owner_set" = 1 ] && [ -z "$owner" ]; then
+        new_st=pending; new_owner=""
+      else
+        [ -n "$owner" ] || { unlock; terr 13 "reassign requires --owner"; }
+        [ -n "$(reg_field "$owner" 1 2>/dev/null)" ] \
+          || warn "reassign: $owner is not registered; the name is stored as-is"
+        task_ready "$id" || { unlock; terr 8 "task $id is blocked"; }
+        new_st=in_progress; new_owner="$owner"
+      fi
+      ;;
+    delete)
+      [ "$owner_or_lead" = 1 ] || { unlock; terr 10 "delete requires the owner or the Lead"; }
+      for f in "$TASKS"/task-*.task; do
+        [ -e "$f" ] || continue
+        base="${f##*/}"; base="${base%.task}"
+        [ "$base" = "$id" ] && continue
+        [ "$(task_field "$base" status 2>/dev/null)" = deleted ] && continue
+        case ",$(task_field "$base" blocked-by)," in
+          *",$id,"*) unlock; terr 14 "task $id still blocks $base";;
+        esac
+      done
+      new_st=deleted
+      ;;
+  esac
+  task_write "$id" "$((cur_rev + 1))" "$new_st" "$new_owner" "$new_blk" "$new_sc" "$new_subj" \
+    "$(task_field "$id" created)" "$new_desc" || { unlock; terr 1 "cannot write task $id"; }
+  unlock
+  [ "$scopes_set" = 1 ] && task_scope_warn "$new_sc" "$id"
+  printf 'updated %s → revision %s\n' "$id" "$((cur_rev + 1))"
+  task_view "$id"
+}
+
+cmd_task() {
+  local sub="${1:-}"; [ $# -gt 0 ] && shift
+  case "$sub" in
+    create) cmd_task_create "$@" ;;
+    list|ls) cmd_task_list "$@" ;;
+    get|show) cmd_task_get "$@" ;;
+    update) cmd_task_update "$@" ;;
+    claim|release|complete|reopen|delete|reassign|edit) cmd_task_update "$@" --action "$sub" ;;
+    set-deps|set_dependencies) cmd_task_update "$@" --action set-deps ;;
+    ""|-h|--help|help) printf 'usage: agents task create|list|get|update|claim|release|complete|reopen|reassign|delete …\n' ;;
+    *) terr 13 "unknown task subcommand: $sub" ;;
+  esac
 }
 
 # --- commands ---------------------------------------------------------------
@@ -986,6 +1364,13 @@ usage() {
   agents gc                                     drop peers whose pane is gone (refuses without Kero)
   agents doctor                                 check kero, CLI, registry row, installs
   agents log [peer]                             last 40 log lines
+  agents task create --subject "…" [--desc "…"] [--blocked-by task-1,task-2] [--scopes src/a,src/b]
+  agents task list [--status pending|in_progress|completed] [--ready] [--mine]
+  agents task get <task-id>
+  agents task update <task-id> --rev N --action claim|release|complete|reopen|edit|set-deps|reassign|delete
+  agents task claim|release|complete|reopen|reassign|delete <task-id> --rev N [--owner NAME]
+                                                compare-and-set shared task board; task changes never
+                                                wake a peer — send/wake explicitly
   agents trust [peer…]                          list or add persistent delegated peers: mail from them
                                                 is shown as authority: user (delegated by <peer>)
   agents untrust <peer…>                        remove delegated peers
@@ -994,7 +1379,10 @@ send flags: --kind task|note|question, --user (authority: user), --replace (supe
 waiting message to that peer), --no-push, --as NAME
 
 exit codes: 0 ok · 3 a message of yours already waits for that peer (use --replace)
-            · 4 no such peer · 5 peer is waiting on the user · 6 pane gone · 124 timeout
+            · 4 no such peer/task · 5 peer is waiting on the user · 6 pane gone · 124 timeout
+task: 7 stale revision · 8 blocked (deps or wrong status) · 9 invalid transition
+            · 10 not owner/Lead · 11 task limit · 12 dependency cycle · 13 invalid argument
+            · 14 task still blocks others · 15 already claimed · 16 deleted · 17 Lead only
 
 env: AGENTS_ROOT (default: repository root), AGENTS_NAME, KERO_PANE
 EOF
@@ -1027,6 +1415,7 @@ case "$cmd" in
   log)      cmd_log "$@" ;;
   trust)    cmd_trust "$@" ;;
   untrust)  cmd_untrust "$@" ;;
+  task)     cmd_task "$@" ;;
   ""|-h|--help|help) usage ;;
   *)        die "unknown command: $cmd (agents help)" ;;
 esac

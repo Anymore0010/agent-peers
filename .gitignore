@@ -6,3 +6,4 @@ state/
 *.log
 trusted
 trusted.tmp
+tasks/

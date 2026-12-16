@@ -37,6 +37,11 @@ $A me --doing "在跑测试" --charter "维护 parser"   # 声明身份，别人
 $A find parser ; $A status w1 ; $A log w1 ; $A doctor
 $A close w1 [--purge]                     # 关 pane；--purge 另删 worktree+分支
 $A gc                                     # 清 pane 已死的行
+$A task create --subject "修分页" --scopes src/pagination   # 共享任务板
+$A task create --subject "写测试" --blocked-by task-1
+$A task list [--ready] [--mine] ; $A task get task-1
+$A task claim task-1 --rev 1               # ready 才能认领；改动用 --rev 做 CAS
+$A task complete task-1 --rev 2
 ```
 
 ## peer 义务（spawn 提示里已写死）

@@ -89,8 +89,29 @@ omp plugin install omp-agent-peers@ai-tool-plugins    # 或：cp <插件>/src/in
 | 状态/等待 | `agents wait <名> [--timeout 300] [--no-push]`（到 idle 自动补投） · `agents push <名>` |
 | 认领兜底 | `agents inflight [名]` · `agents redeliver <名>` · `agents settle <名>` |
 | 生命周期 | `agents init` · `agents register` · `agents spawn` · `agents close [--purge]` · `agents gc` · `agents doctor` |
+| 任务板 | `agents task create --subject "…" [--blocked-by task-1] [--scopes src/a]` · `agents task list [--ready] [--mine]` · `agents task get <id>` · `agents task claim\|complete\|release\|reopen\|reassign\|delete <id> --rev N [--owner X]` · `agents task update <id> --rev N --action edit\|set-deps …` |
 
-退出码：`0` ok · `3` 你已有消息在它邮箱排队（用 `--replace`） · `4` 无此 peer · `5` 它在等用户（弹窗） · `6` pane 已亡 · `124` 超时。
+退出码：`0` ok · `3` 你已有消息在它邮箱排队（用 `--replace`） · `4` 无此 peer/任务 · `5` 它在等用户（弹窗） · `6` pane 已亡 · `124` 超时。
+
+任务板退出码：`7` revision 过期 · `8` 被依赖/状态不对 · `9` 非法状态迁移 · `10` 不是 owner/Lead · `11` 任务上限 · `12` 依赖成环 · `13` 参数非法 · `14` 仍有任务依赖它 · `15` 已被别人认领 · `16` 已删除 · `17` 仅 Lead 可改派。
+
+## 任务板（多 agent 分工时用）
+
+`agents task` 是一块共享看板（借用 dsh agent-team 的设计）：任务有 `revision`（比较并交换，防并发覆盖）、`blocked-by`（依赖 DAG，全部完成才 `ready`）、`scopes`（工作区相对写范围，只对 in-progress 任务做重叠**警告**，不是锁）。删除是墓碑，`task-N` 不复用。
+
+```bash
+agents task create --subject "修分页" --scopes src/pagination
+agents task create --subject "写测试" --blocked-by task-1
+agents task list --ready
+agents task claim task-1 --rev 1          # 只有 ready 且未被别人认领才能 claim
+agents task complete task-1 --rev 2
+agents task update task-2 --rev 1 --action set-deps --blocked-by task-1
+agents task reassign task-2 --rev 2 --owner worker-1   # 仅 Lead
+```
+
+- owner 或 Lead（`role=orchestrator` 行，或 `AGENTS_LEAD`）才能改；只有 Lead 能改派。
+- **任务变化不唤醒 peer**：要让人动手，还是 `send`/`steer`。
+- 存活任务上限 `AGENTS_TASK_MAX`（默认 256）。
 
 ## 授权与生命周期（详见 `AGENTS.md`）
 
@@ -101,7 +122,7 @@ omp plugin install omp-agent-peers@ai-tool-plugins    # 或：cp <插件>/src/in
 
 ## 数据放哪、怎么清
 
-- `peers.tsv` 注册表、`mail/<peer>/` 邮箱、`logs/all.log` 审计、`state/` 锁、`trusted` 常驻委托名单 —— 都在仓库根，git 忽略。
+- `peers.tsv` 注册表、`mail/<peer>/` 邮箱、`logs/all.log` 审计、`state/` 锁、`trusted` 常驻委托名单、`tasks/task-N` 任务板 —— 都在仓库根，git 忽略。
 - 删 spawn 的 peer：`agents close <名> [--purge]`（`--purge` 删 worktree + 分支）。
 - 删 external 的行：手工编辑 `peers.tsv`（**别用 `close --force`**，那会关掉你的真实会话）。
 - 测试/临时会话的 omp transcript 在 `~/.omp/agent/sessions/--C--Temp-*`，`close` 不会删，手动 `rm -rf`。
