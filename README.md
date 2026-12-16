@@ -131,13 +131,13 @@ agent-peers group create team prot autoeval       # 同名群会被拒绝
 agent-peers group add team worker-1
 agent-peers group remove team worker-1
 agent-peers group show team          # 或 group ls
-agent-peers send @team "所有人同步：今天只修 carControl"     # 广播：写入 mail/@team/，0→1 时唤醒全部成员
+agent-peers send @team "所有人同步：今天只修 carControl"     # 广播：写入 mail/@team/，唤醒所有 idle 成员（积压时发汇总）
 agent-peers send @team --to autoeval "只做这一条"            # @某人：mention 头，只唤醒 autoeval
 agent-peers inbox @team --ack                               # 成员读取并认领（共享 .doing/.read）
 agent-peers reply <消息id> --as autoeval "收到"               # 回到原发送者
 ```
 
-- 群邮箱按到达顺序排队（可积压；`--replace` 顶掉同一发送者给该群的全部未读）；广播只在 0→1 时唤醒一次，`--to` 只在被 @ 的成员上唤醒。
+- 群邮箱按到达顺序排队（可积压；`--replace` 顶掉同一发送者给该群的全部未读）；广播唤醒所有 idle 成员（已有积压发汇总，3 秒内不重复），`--to` 只在被 @ 的成员上唤醒。
 - **共享认领（团队队列语义）**：群消息只有一份，第一个 `inbox @team --ack` 的成员认领全部未读并负责处理；其他成员随后不再看到未读（历史在 `mail/@team/.read/`）。这是**共享队列**，不是每人独立已读游标。
 - `inflight @team` / `settle @team` / `push @team` / `redeliver @team` 均支持群；`done @team` 会被拒绝（群邮件的结清方式是 `reply` 或 `settle @team`）。
 - `group delete team` 会把共享收件箱整体归档到 `mail/.archive/@team.<ts>/`（含 `.doing`/`.read`），随后同名重建不会复活旧消息；若 `mail/@team/` 有残留（非正常删除），`group create` 会拒绝并提示先处理。

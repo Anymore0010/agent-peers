@@ -197,6 +197,19 @@ effective_authority() { # from declared -> user | user-delegated | agent
   fi
 }
 
+wake_debounce_ok() { # key -> 0 unless this key was woken within the last 3s; records the wake time
+  local key="$1" f now last
+  f="$STATE/wake-$(printf '%s' "$key" | tr -c 'A-Za-z0-9@._-' '_')"
+  now="$(date +%s)"
+  if [ -f "$f" ]; then
+    last="$(cat "$f" 2>/dev/null || true)"
+    case "$last" in ''|*[!0-9]*) last=0 ;; esac
+    if [ $((now - last)) -lt 3 ]; then return 1; fi
+  fi
+  printf '%s\n' "$now" > "$f" 2>/dev/null || true
+  return 0
+}
+
 push_wake() { # pane name id [authority]
   local pane="$1" name="$2" id="$3" authority="${4:-agent}" st f from="" auth="" eff label
   # read the header so the wake text itself carries sender, authority and how to reply
@@ -268,11 +281,26 @@ do_send() { # from to kind reply_to body push [authority] [replace] [group]
   printf '%s\t%s\t%s\t%s\t%s\n' "$(ts)" "$from" "$to" "$kind" "$id" >> "$LOGS/all.log"
   printf '%s\n' "$id"
   if [ "$push" = 1 ]; then
-    if [ "$unread_before" -gt 0 ]; then
-      # mailbox already had unread mail: one wake per 0→1 transition; summary covers the rest
-      printf 'agent-peers: %s already has %s unread — queued without an extra wake\n' "$to" "$unread_before" >&2
-    elif pane="$(pane_of "$to")"; then
-      push_wake "$pane" "$to" "$id" "$(effective_authority "$from" "$authority")"
+    if pane="$(pane_of "$to")"; then
+      local st; st="$(pane_status "$pane")"
+      if [ "$st" = idle ]; then
+        if [ "$unread_before" -gt 0 ]; then
+          # idle with backlog: wake with a summary, debounced so a burst does not spam the prompt
+          if wake_debounce_ok "$to"; then
+            kero send "$pane" "有 $((unread_before + 1)) 条未读 — 运行：$SELF_BIN inbox $to --ack" --enter >/dev/null 2>&1 \
+              && printf 'agent-peers: pushed summary (%s unread) to %s\n' "$((unread_before + 1))" "$to" >&2 \
+              || printf 'agent-peers: push failed; mail stays in %s/mail/%s\n' "$ROOT" "$to" >&2
+          else
+            printf 'agent-peers: %s already has %s unread — just woken, no duplicate wake\n' "$to" "$unread_before" >&2
+          fi
+        elif wake_debounce_ok "$to"; then
+          push_wake "$pane" "$to" "$id" "$(effective_authority "$from" "$authority")"
+        else
+          printf 'agent-peers: %s just woken — no duplicate wake\n' "$to" >&2
+        fi
+      else
+        printf 'agent-peers: peer %s is %s — mail waits in %s/mail/%s\n' "$to" "$st" "$ROOT" "$to" >&2
+      fi
     else
       printf 'agent-peers: %s is not registered and no live pane answers — mail %s is queued only\n' \
         "$to" "$id" >&2
@@ -1274,11 +1302,23 @@ cmd_send() {
         if [ -n "$mention" ]; then
           # @mention: ping only the mentioned members (even if the group queue has backlog)
           for m in $targets; do wake_member_group "$m" "$g" "$id" "$from" "$auth"; done
-        elif [ "$unread_before" -eq 0 ]; then
-          # broadcast: wake every member only on 0->1 unread transition
-          for m in $targets; do wake_member_group "$m" "$g" "$id" "$from" "$auth"; done
+        elif wake_debounce_ok "@$g"; then
+          # broadcast: wake idle members; with backlog send a summary instead of per-id text
+          if [ "$unread_before" -eq 0 ]; then
+            for m in $targets; do wake_member_group "$m" "$g" "$id" "$from" "$auth"; done
+          else
+            local p st2
+            for m in $targets; do
+              p="$(pane_of "$m")" || continue
+              st2="$(pane_status "$p")"
+              [ "$st2" = idle ] || continue
+              kero status "$p" --json 2>/dev/null | grep -q '"agentSession"' || continue
+              kero send "$p" "有 $((unread_before + 1)) 条未读 — 运行：$SELF_BIN inbox @$g --ack" --enter >/dev/null 2>&1 \
+                && printf 'agent-peers: woke %s for @%s (%s unread)\n' "$m" "$g" "$((unread_before + 1))" >&2
+            done
+          fi
         else
-          printf 'agent-peers: @%s already has %s unread — queued without an extra wake\n' "$g" "$unread_before" >&2
+          printf 'agent-peers: @%s already has %s unread — just woken, no duplicate wake\n' "$g" "$unread_before" >&2
         fi
       fi
       exit 0
