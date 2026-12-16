@@ -111,6 +111,7 @@ agents task reassign task-2 --rev 2 --owner worker-1   # 仅 Lead
 
 - owner 或 Lead（`role=orchestrator` 行，或 `AGENTS_LEAD`）才能改；只有 Lead 能改派。
 - **任务变化不唤醒 peer**：要让人动手，还是 `send`/`steer`。
+- `close`/`gc` 会提示该 peer 名下未完成的 `in_progress` 任务（需手动 `reassign`/`reopen`，否则下游永久 blocked）。
 - 存活任务上限 `AGENTS_TASK_MAX`（默认 256）。
 
 ## 授权与生命周期（详见 `AGENTS.md`）

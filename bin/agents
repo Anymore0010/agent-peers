@@ -1214,6 +1214,24 @@ cmd_inbox() {
   return 0
 }
 
+warn_open_tasks() { # peer — in-progress tasks would be stranded if the peer goes away
+  local name="$1" f id owner st rev out=""
+  for f in "$TASKS"/task-*.task; do
+    [ -e "$f" ] || continue
+    id="${f##*/}"; id="${id%.task}"
+    owner="$(task_owner "$id" 2>/dev/null)"
+    [ "$owner" = "$name" ] || continue
+    [ "$(task_field "$id" status 2>/dev/null)" = in_progress ] || continue
+    rev="$(task_field "$id" revision 2>/dev/null)"
+    out="$out${out:+, }$id(rev $rev)"
+  done
+  if [ -n "$out" ]; then
+    printf 'agents: %s still owns in-progress task(s): %s — reassign or reopen them (agents task reassign|reopen <id> --rev <rev>)\n' \
+      "$name" "$out" >&2
+  fi
+  return 0
+}
+
 cmd_close() {
   ensure
   local name="${1:-}"; [ -n "$name" ] && shift || die "usage: agents close <peer> [--purge]"
@@ -1238,6 +1256,7 @@ cmd_close() {
   fi
   [ -n "$pane" ] && kero close "$pane" >/dev/null 2>&1
   reg_del "$name"
+  warn_open_tasks "$name"
   printf 'closed %s\n' "$name"
   # kero leaves its worktree and branch behind; clean them on request
   case "$cwd" in
@@ -1275,7 +1294,7 @@ cmd_gc() {
     pane="$(reg_field "$n" 3)"
     st="$(pane_status "$pane")"
     case "$st" in
-      gone|exited) printf 'drop %s (%s)\n' "$n" "$st"; reg_del "$n" ;;
+      gone|exited) printf 'drop %s (%s)\n' "$n" "$st"; warn_open_tasks "$n"; reg_del "$n" ;;
     esac
   done
 }

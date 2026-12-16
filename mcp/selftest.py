@@ -67,6 +67,8 @@ def main():
         text = "".join(c.get("text", "") for c in ls.get("result", {}).get("content", []))
         check("peers_ls returns the registry", "NAME" in text and not ls["result"].get("isError"), text)
 
+        # a leftover unread probe from an aborted run would trip the single-slot rule (exit 3)
+        shutil.rmtree(os.path.join(ROOT, "mail", PROBE), ignore_errors=True)
         sent = rpc({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
                     "params": {"name": "peers_send",
                                "arguments": {"peer": PROBE, "text": "mcp authority probe"}}})

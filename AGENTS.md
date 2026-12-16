@@ -122,6 +122,8 @@ $A task complete task-1 --rev 2 --as worker-1
 或用 `AGENTS_LEAD` 指定）可改；只有 Lead 能 `reassign`；`delete` 时仍有别的任务依赖它会拒绝（exit 14）。
 
 **任务变化不会唤醒任何 peer**——要让谁动，就 `send`/`steer` 一封信。
+`close` / `gc` 若发现该 peer 还占着 `in_progress` 任务会打印提示（不会自动改状态）——
+记得 `reassign` 或 `reopen`，否则依赖它的任务会一直 `blocked`（exit 8）。
 
 `spawn` 只等到 peer 的**待命轮**结束就返回（不跑任务），`--task` 随后作为一封
 `kind=task` 邮件投递：有 id、进 `logs/all.log`、对端能用 `reply` 引用。实测起一个 peer 约 15–40 s。
