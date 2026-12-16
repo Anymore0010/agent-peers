@@ -138,7 +138,8 @@ agent-peers reply <消息id> --as autoeval "收到"               # 回到原发
 ```
 
 - 群邮箱按到达顺序排队（可积压；`--replace` 顶掉同一发送者给该群的全部未读）；广播只在 0→1 时唤醒一次，`--to` 只在被 @ 的成员上唤醒。
-- 认领是共享的：任一成员 `inbox @team --ack` 后消息进入群 `.doing/`，其他成员不再看到未读；`inflight @team` / `settle @team` 可用，`reply` 后进入群 `.read/`。
+- **共享认领（团队队列语义）**：群消息只有一份，第一个 `inbox @team --ack` 的成员认领全部未读并负责处理；其他成员随后不再看到未读（历史在 `mail/@team/.read/`）。这是**共享队列**，不是每人独立已读游标。
+- `inflight @team` / `settle @team` / `push @team` / `redeliver @team` 均支持群；`done @team` 会被拒绝（群邮件的结清方式是 `reply` 或 `settle @team`）。
 - 成员各自仍可收点对点私信（`mail/<peer>/`）；两者互不影响。
 
 ## 数据放哪、怎么清

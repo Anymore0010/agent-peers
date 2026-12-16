@@ -95,8 +95,8 @@ def tool_specs():
              {"name": {"type": "string"}, "pane": {"type": "string"}, "role": {"type": "string"},
               "parent": {"type": "string"}}, ["name", "pane"]),
         spec("peers_send",
-             "Send a message to a peer's durable mailbox (pushed when the peer is idle); peer may be @group to broadcast " \
-             "to every member. Messages from this entry "
+             "Send a message to a peer's durable mailbox (pushed when the peer is idle); peer may be @group to write to "
+             "the group's shared inbox (read with inbox @group --ack; --to mentions are CLI-only). Messages from this entry " \
              "carry authority=user. Unread messages queue in order; replace=true supersedes your pending mail to that peer; kind task|note|question.",
              {"peer": {"type": "string"}, "text": {"type": "string"},
               "kind": {"type": "string", "enum": ["task", "note", "question"]},

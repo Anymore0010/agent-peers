@@ -66,7 +66,7 @@ $A group add|remove team <member> ; $A group show|ls ; $A group delete team
 - 唤醒只在 `idle`：`working` 只排队；`waiting` 是它在等人（弹窗/提问），打字会答掉弹窗。
 - 投递≠处理：邮件落盘持久，但没人读就一直躺着；发给未注册名字只会警告 `queued only`。
 - **未读队列**：发给同一个 peer 的消息按时间顺序排队；`inbox --ack` 一次认领全部未读，读后统一进 `.doing/`；`--replace` 顶掉你发给它的全部未读。
-- **群组**：`group create` 不接受同名群（用 `add/remove` 或先 `delete`）；无嵌套群；群消息存共享收件箱 `mail/@<群>/`，一条一份，成员 `inbox @<群> --ack` 共享认领；广播 0→1 唤醒全员，`--to` 只唤醒被 @ 成员。
+- **群组**：`group create` 不接受同名群（用 `add/remove` 或先 `delete`）；无嵌套群；群消息存共享收件箱 `mail/@<群>/`，一条一份，成员 `inbox @<群> --ack` 共享认领（第一个认领者负责处理，不是每人已读游标）；广播 0→1 唤醒全员，`--to` 只唤醒被 @ 成员；`reply --as` 必须是群成员；`done @群` 被拒绝，用 `reply`/`settle @群`。
 - 唤醒：发送瞬间它若在 `working`，邮件先留邮箱；`wait <peer>` 到 idle 会**自动补投**，也可手动 `push`。
 - 认领：`inbox --ack` 进 `.doing/`，`reply`/`done` 才结清到 `.read/`；`inflight` 看未结清、`redeliver` 重投、`settle` 标已处理。
 - spawn 只等到待命轮结束（15–50 s），`--task` 作为 `kind=task` 邮件投递，有 id、可 `reply`。

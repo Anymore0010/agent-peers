@@ -1224,8 +1224,25 @@ cmd_redeliver() {
 
 cmd_push() {
   ensure
-  local peer="${1:-}"; [ -n "$peer" ] || die "usage: agent-peers push <peer>"
-  local pane st n=0 f wake=""
+  local peer="${1:-}"; [ -n "$peer" ] || die "usage: agent-peers push <peer|@group>"
+  local m g pane st n=0 f wake=""
+  if [ "${peer#@}" != "$peer" ]; then
+    g="${peer#@}"
+    group_members "$g" >/dev/null 2>&1 || { printf 'no group %s\n' "$peer" >&2; return 4; }
+    for f in "$MAIL/@$g"/*.msg; do [ -e "$f" ] || continue; n=$((n + 1)); done
+    if [ "$n" -eq 0 ]; then printf 'no mail waiting for @%s\n' "$g"; return 0; fi
+    local woke=0
+    for m in $(group_members "$g"); do
+      pane="$(pane_of "$m")" || continue
+      st="$(pane_status "$pane")"
+      [ "$st" = idle ] || continue
+      if kero send "$pane" "有 $n 条未读 — 运行：$SELF_BIN inbox @$g --ack" --enter >/dev/null 2>&1; then
+        woke=$((woke + 1))
+      fi
+    done
+    printf 'pushed %s pending group message(s) of @%s to %s idle member(s)\n' "$n" "$g" "$woke"
+    return 0
+  fi
   if ! pane="$(pane_of "$peer")"; then
     printf 'no peer %s\n' "$peer" >&2
     return 4
@@ -1329,7 +1346,11 @@ cmd_reply() {
   case "$from" in
     @*)
       # shared group mail: answer goes to the original sender, from the replying member
+      local g="${from#@}"
       [ -n "$as_name" ] || as_name="$(whoami_name)"
+      group_members "$g" >/dev/null 2>&1 || die "no such group: $from"
+      printf '%s\n' "$(group_members "$g")" | grep -qxF "$as_name" \
+        || die "$as_name is not a member of $from — pass --as <member>"
       do_send "$as_name" "$to" "answer" "$id" "$body" 1 >/dev/null
       resolve_claim "$id"
       printf 'replied to %s (as %s)\n' "$to" "$as_name"
@@ -1345,6 +1366,7 @@ cmd_reply() {
 cmd_done() {
   ensure
   local name="${1:-}"; [ -n "$name" ] && shift || die "usage: agent-peers done <peer> <summary…>"
+  case "$name" in @*) die "done is for peers, not groups — settle group mail with: agent-peers settle $name" ;; esac
   local parent body="$*"
   parent="$(reg_field "$name" 6)"
   [ -n "$parent" ] || parent="orchestrator"
@@ -1555,11 +1577,11 @@ usage() {
                                                 --to adds mention= and wakes only those members
                                                 (spawn --task with --user marks that task as the user's)
   agent-peers reply <message-id> <text…>             answer a message (sender comes from the file)
-  agent-peers done <peer> <summary…>                 report finished to the peer's parent
+  agent-peers done <peer> <summary…>                 report finished to the peer's parent (not for @group)
   agent-peers ask <peer> <question…> [--timeout 300] ask and wait for the answer (prints it)
   agent-peers wait <peer> [--timeout 300] [--no-push]  wait until idle; then auto-push its pending mail
                                                 and warn about claims a dead turn left unresolved
-  agent-peers push <peer>                            deliver mail that queued while it was busy
+  agent-peers push <peer|@group>                     deliver mail that queued while it was busy
   agent-peers steer <peer> <text…> [--timeout 600] [--replace]  queue a note; push it once the peer is idle
   agent-peers inflight [peer]                        list claimed (acked) but unresolved messages
   agent-peers redeliver <peer>                       put a peer's claimed messages back in its mailbox and push
