@@ -64,11 +64,17 @@ reg_field() { # name col
 }
 
 reg_add() { # name role pane pid cwd parent [origin]
-  local tmp origin="${7:-manual}"
+  local tmp origin="${7:-manual}" doing="" charter="" prev_origin=""
   lock
+  if [ -f "$REG" ]; then
+    doing="$(awk -F'\t' -v n="$1" '$1==n {print $8; exit}' "$REG" 2>/dev/null)"
+    charter="$(awk -F'\t' -v n="$1" '$1==n {print $9; exit}' "$REG" 2>/dev/null)"
+    prev_origin="$(awk -F'\t' -v n="$1" '$1==n {print $10; exit}' "$REG" 2>/dev/null)"
+  fi
+  [ -n "$prev_origin" ] && origin="$prev_origin"
   tmp="$(mktemp)" || { unlock; die "mktemp failed"; }
   awk -F'\t' -v OFS='\t' -v n="$1" 'NR>1 && $1!=n' "$REG" > "$tmp" 2>/dev/null
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t\t\t%s\n' "$1" "$2" "$3" "$4" "$5" "$6" "$(ts)" "$origin" >> "$tmp"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$6" "$(ts)" "$doing" "$charter" "$origin" >> "$tmp"
   { head -1 "$REG"; cat "$tmp"; } > "$REG.new" && mv "$REG.new" "$REG"
   rm -f "$tmp"
   unlock
@@ -1865,7 +1871,7 @@ usage() {
   agent-peers inflight [peer]                        list claimed (acked) but unresolved messages
   agent-peers redeliver <peer>                       put a peer's claimed messages back in its mailbox and push
   agent-peers settle <peer>                          mark a peer's claimed mail handled (no reply/done needed)
-  agent-peers me [--doing "…"] [--charter "…"]       what you are doing / what you are responsible for
+  agent-peers me [name] [--doing "…"] [--charter "…"] what you are doing / what you are responsible for
   agent-peers find <words…>                          peers whose name/role/cwd/doing/charter match
   agent-peers inbox <peer|@group> [--ack]            print unread mail; --ack claims it into .doing/
                                                 (reply/done settle a claim); @group reads the shared group inbox
