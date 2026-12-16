@@ -197,17 +197,20 @@ effective_authority() { # from declared -> user | user-delegated | agent
   fi
 }
 
-wake_debounce_ok() { # key -> 0 unless this key was woken within the last 3s; records the wake time
-  local key="$1" f now last
-  f="$STATE/wake-$(printf '%s' "$key" | tr -c 'A-Za-z0-9@._-' '_')"
+wake_debounce_file() { printf '%s/wake-%s' "$STATE" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9@._-' '_')"; }
+wake_debounce_ok() { # key -> 0 if no wake within the last 3s (read-only; mark with wake_mark on success)
+  local f now last
+  f="$(wake_debounce_file "$1")"
   now="$(date +%s)"
   if [ -f "$f" ]; then
     last="$(cat "$f" 2>/dev/null || true)"
     case "$last" in ''|*[!0-9]*) last=0 ;; esac
     if [ $((now - last)) -lt 3 ]; then return 1; fi
   fi
-  printf '%s\n' "$now" > "$f" 2>/dev/null || true
   return 0
+}
+wake_mark() { # key -> record a successful wake (only after kero send succeeds)
+  printf '%s\n' "$(date +%s)" > "$(wake_debounce_file "$1")" 2>/dev/null || true
 }
 
 push_wake() { # pane name id [authority]
@@ -228,6 +231,7 @@ push_wake() { # pane name id [authority]
     idle)
       # short wake: sender + authority tag + the one command to run; `inbox` prints the reply command
       if kero send "$pane" "新消息 $id${from:+ 自 $from}（$label）— 运行：$SELF_BIN inbox $name --ack" --enter >/dev/null 2>&1; then
+        wake_mark "$name"
         printf 'agent-peers: pushed %s to %s\n' "$id" "$name" >&2
       else
         printf 'agent-peers: push failed; mail %s waits in %s/mail/%s\n' "$id" "$ROOT" "$name" >&2
@@ -287,9 +291,12 @@ do_send() { # from to kind reply_to body push [authority] [replace] [group]
         if [ "$unread_before" -gt 0 ]; then
           # idle with backlog: wake with a summary, debounced so a burst does not spam the prompt
           if wake_debounce_ok "$to"; then
-            kero send "$pane" "有 $((unread_before + 1)) 条未读 — 运行：$SELF_BIN inbox $to --ack" --enter >/dev/null 2>&1 \
-              && printf 'agent-peers: pushed summary (%s unread) to %s\n' "$((unread_before + 1))" "$to" >&2 \
-              || printf 'agent-peers: push failed; mail stays in %s/mail/%s\n' "$ROOT" "$to" >&2
+            if kero send "$pane" "有 $((unread_before + 1)) 条未读 — 运行：$SELF_BIN inbox $to --ack" --enter >/dev/null 2>&1; then
+              wake_mark "$to"
+              printf 'agent-peers: pushed summary (%s unread) to %s\n' "$((unread_before + 1))" "$to" >&2
+            else
+              printf 'agent-peers: push failed; mail stays in %s/mail/%s\n' "$ROOT" "$to" >&2
+            fi
           else
             printf 'agent-peers: %s already has %s unread — just woken, no duplicate wake\n' "$to" "$unread_before" >&2
           fi
@@ -1205,28 +1212,30 @@ EOF
   fi
 }
 
-wake_member_group() { # member group id from auth
+wake_member_group() { # member group id from auth -> 0 if a wake was actually injected
   local m="$1" g="$2" id="$3" from="$4" auth="$5" pane st eff label
-  pane="$(pane_of "$m")" || { printf 'agent-peers: %s is not registered — cannot wake for @%s\n' "$m" "$g" >&2; return 0; }
+  pane="$(pane_of "$m")" || { printf 'agent-peers: %s is not registered — cannot wake for @%s\n' "$m" "$g" >&2; return 1; }
   if ! kero status "$pane" --json 2>/dev/null | grep -q '"agentSession"'; then
     printf 'agent-peers: %s (pane %s) is not an agent session — not woken for @%s\n' "$m" "$pane" "$g" >&2
-    return 0
+    return 1
   fi
   st="$(pane_status "$pane")"
   case "$st" in
     idle) ;;
     waiting)
       printf 'agent-peers: peer %s is waiting on the user — not woken for @%s (mail stays queued)\n' "$m" "$g" >&2
-      return 0 ;;
+      return 1 ;;
     *)
       printf 'agent-peers: peer %s is %s — mail stays queued in @%s\n' "$m" "$st" "$g" >&2
-      return 0 ;;
+      return 1 ;;
   esac
   eff="$(effective_authority "$from" "$auth")"; label="$eff"
   if kero send "$pane" "群消息 $id 自 $from（$label）— 运行：$SELF_BIN inbox @$g --ack" --enter >/dev/null 2>&1; then
     printf 'agent-peers: woke %s for @%s (%s)\n' "$m" "$g" "$id" >&2
+    return 0
   else
     printf 'agent-peers: wake failed for %s (@%s)\n' "$m" "$g" >&2
+    return 1
   fi
 }
 
@@ -1304,8 +1313,9 @@ cmd_send() {
           for m in $targets; do wake_member_group "$m" "$g" "$id" "$from" "$auth"; done
         elif wake_debounce_ok "@$g"; then
           # broadcast: wake idle members; with backlog send a summary instead of per-id text
+          local sent_any=0
           if [ "$unread_before" -eq 0 ]; then
-            for m in $targets; do wake_member_group "$m" "$g" "$id" "$from" "$auth"; done
+            for m in $targets; do wake_member_group "$m" "$g" "$id" "$from" "$auth" && sent_any=1; done
           else
             local p st2
             for m in $targets; do
@@ -1313,10 +1323,13 @@ cmd_send() {
               st2="$(pane_status "$p")"
               [ "$st2" = idle ] || continue
               kero status "$p" --json 2>/dev/null | grep -q '"agentSession"' || continue
-              kero send "$p" "有 $((unread_before + 1)) 条未读 — 运行：$SELF_BIN inbox @$g --ack" --enter >/dev/null 2>&1 \
-                && printf 'agent-peers: woke %s for @%s (%s unread)\n' "$m" "$g" "$((unread_before + 1))" >&2
+              if kero send "$p" "有 $((unread_before + 1)) 条未读 — 运行：$SELF_BIN inbox @$g --ack" --enter >/dev/null 2>&1; then
+                sent_any=1
+                printf 'agent-peers: woke %s for @%s (%s unread)\n' "$m" "$g" "$((unread_before + 1))" >&2
+              fi
             done
           fi
+          [ "$sent_any" = 1 ] && wake_mark "@$g"
         else
           printf 'agent-peers: @%s already has %s unread — just woken, no duplicate wake\n' "$g" "$unread_before" >&2
         fi
