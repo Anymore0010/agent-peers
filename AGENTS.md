@@ -50,7 +50,7 @@ created: 2026-12-15T14:30:12
   部署、花钱、动生产这类动作，先回一句问用户，别直接做。
 - `user`（`send --user`，留给用户本人的终端或桌面入口）＝用户指令。
 
-`inbox` 每条只打印一行 `authority: agent|user|user (delegated by <peer>)`；唤醒文案只写 `新消息 <id> — 运行：…`。判定规则以本文件与提示词为准，不在每条消息里重复解释。
+`inbox` 每条只打印一行 `authority: agent|user|user (delegated by <peer>)`；唤醒文案只写 `新消息 <id> 自 <from>（agent|user|user-delegated）— 运行：<bin> inbox <name> --ack`，回复/完成命令由 `inbox` 末尾打印。判定规则以本文件与提示词为准，不在每条消息里重复解释。
 
 **用户授权怎么转达**：用户只在某个会话里对你说「可以推送/部署」时，你把它转给别的 peer 就用
 `send <peer> --user`，并在正文引述用户原话（如「用户原话：『已授权…』」）。没有用户明确指令时
@@ -92,6 +92,10 @@ $A steer worker-1 "备注：先别动 staging" --timeout 600   # 排队 + 等 id
 $A me --doing "在跑 44 个测试" --charter "维护 parser 与测试"   # 别人靠这个找你
 $A find parser                                         # 按 name/role/cwd/doing/charter 搜
 $A register autoeval --pane 4j2kdsg                    # 收养已有 Kero 会话（解析成具体 pane，origin=external）
+$A group create team prot autoeval                     # 群组：命名成员列表
+$A send @team "所有人同步：今天只修 carControl"          # 广播给全部成员（各自独立 msg-id，带 group: team）
+$A send @team --to autoeval "只做这一条"                # 只发给群内指定成员（仍带 group 标签）
+$A group add team worker-1 ; $A group remove team prot ; $A group ls ; $A group show team
 $A doctor                                              # kero/CLI/注册表/安装自检
 $A send worker-1 - < brief.md          # 长消息走 stdin
 $A inbox orchestrator --ack            # 读回执并归档
@@ -160,9 +164,12 @@ $A log worker-1
   裸 pane id 不再被当作目标（曾可直接往任意 Kero pane 注入）。要接管别处 pane 先 `agent-peers register`。
 - **协作已有会话**：`agent-peers register <名> --pane <kero 会话 id>` 会把会话解析成具体 pane id 存下
   （避免聚焦漂移），`origin=external`；`close` 对非 `spawn` 的 peer 默认拒绝（要 `--force`）。
-- **对方不需要在正文里教它怎么回**：唤醒文案自带发件人、authority、`inbox --ack` 与
-  `reply <消息id> "结论"`；`inbox` 每条末尾也打印回复/完成命令。外部会话（`register` 进来、没有
-  spawn 提示里的协议）也靠这两处学会回信，正文只写任务本身即可。
+- **对方不需要在正文里教它怎么回**：唤醒文案只带发件人、authority 与 `inbox <名> --ack`（短）；
+  `inbox` 每条末尾打印 `reply <消息id> "结论"` / `done <名> "摘要"` 的现成命令。外部会话（`register`
+  进来、没有 spawn 提示里的协议）也靠这两处学会回信，正文只写任务本身即可。
+- **群组**：`groups/<名>` 是一行一个成员的列表；`send @<群> "…"` 给每个成员各写一封独立邮件
+  （带 `group: <群>` 头，各自 msg-id / 各自单槽 / 各自唤醒或排队），`--to m1,m2` 只投给指定成员。
+  群组不做群收件箱：回复仍回到各自发送者邮箱（`reply` 按每条消息的 `from` 路由）。
 - **同名 spawn 被拒**：`spawn` 发现同名活行会报错，`--replace` 才先关旧 pane 再起（防一条消息分给两个 pane）。
 - **`gc` 需要 Kero 可达**：否则所有 pane 都会判 `gone`，`gc` 直接拒绝而不是清空注册表。
 - **单槽投递**：同一个发送者对一个 peer 只允许一条未读消息；再发会 `exit 3`，

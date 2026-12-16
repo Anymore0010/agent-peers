@@ -66,8 +66,8 @@ bin/agent-peers reply <消息id> "pong"      # 或 bin/agent-peers done bob "完
 | 和**已在跑**的会话协作 | `agent-peers register <名> --pane <kero ls 里的会话或 pane id>`：会话 id 解析成具体 pane，`origin=external`，`close` 默认拒关 |
 | 桌面 App / 外部宿主驱动 | 配 MCP：`{ "mcpServers": { "agent-peers": { "command": "python", "args": ["<克隆路径>/mcp/server.py"] } } }` |
 
-收养外部会话时不用在正文里教它回信：唤醒文案与 `inbox` 末尾都自带发件人、authority、
-`inbox --ack` 和 `reply <消息id> "结论"` / `done <名> "摘要"` 的现成命令，正文只写任务本身。
+收养外部会话时不用在正文里教它回信：唤醒文案自带发件人、authority 和 `inbox <名> --ack`，
+`inbox` 每条末尾打印 `reply <消息id> "结论"` / `done <名> "摘要"` 的现成命令，正文只写任务本身。
 
 ## omp 原生工具（可选，另一个仓库）
 
@@ -120,11 +120,26 @@ agent-peers task reassign task-2 --rev 2 --owner worker-1   # 仅 Lead
 - **常驻委托**：`agent-peers trust <peer>` 后，所有 `from` 是该 peer 的邮件显示为 `authority: user (delegated by <peer>)`，不用每次转发都加 `--user`；`agent-peers untrust <peer>` 取消、`agent-peers trust` 查看。同样只是本机协作约定，不是认证（任何本机 agent 可 `--as` 冒名）。
 - 邮箱生命周期：未读 → `inbox --ack` 认领进 `.doing/` → `reply`/`done` 结清进 `.read/`；崩了用 `inflight` 看、`redeliver` 重投、`settle` 标已处理。
 - 只有 `idle` 会被唤醒（`working` 排队；`waiting` 是它在等人，打字会答掉弹窗）。
-- 唤醒文案与 `inbox` 输出自带协议：发件人、authority、`inbox --ack`、`reply <id> "结论"`、`done <名> "摘要"`——`register` 进来的外部会话不必在正文里写回复说明。
+- 唤醒文案（短）：`新消息 <id> 自 <from>（agent|user|user-delegated）— 运行：<bin> inbox <名> --ack`；`inbox` 每条末尾打印 `reply <id> "结论"` / `done <名> "摘要"`——`register` 进来的外部会话不必在正文里写回复说明。
+
+## 群组（广播 / @某人）
+
+`groups/<名>` 是一行一个成员的列表。`send @<群>` 给每个成员各投一封独立邮件（带 `group: <群>` 头），`--to` 只投给指定成员：
+
+```bash
+agent-peers group create team prot autoeval
+agent-peers group add team worker-1
+agent-peers group remove team worker-1
+agent-peers group show team          # 或 group ls
+agent-peers send @team "所有人同步：今天只修 carControl"
+agent-peers send @team --to autoeval "只做这一条"       # 单独 @ 某成员（必须是群成员）
+```
+
+每个成员各自独立 msg-id、各自单槽（同一发送者对该成员只能有一条未读，`--replace` 顶掉）、各自按 idle/waiting 唤醒或排队；回复按原消息 `from` 回到发送者。没有共享群收件箱。
 
 ## 数据放哪、怎么清
 
-- `peers.tsv` 注册表、`mail/<peer>/` 邮箱、`logs/all.log` 审计、`state/` 锁、`trusted` 常驻委托名单、`tasks/task-N` 任务板 —— 都在仓库根，git 忽略。
+- `peers.tsv` 注册表、`mail/<peer>/` 邮箱、`logs/all.log` 审计、`state/` 锁、`trusted` 常驻委托名单、`groups/<群>` 群组名单、`tasks/task-N` 任务板 —— 都在仓库根，git 忽略。
 - 删 spawn 的 peer：`agent-peers close <名> [--purge]`（`--purge` 删 worktree + 分支）。
 - 删 external 的行：手工编辑 `peers.tsv`（**别用 `close --force`**，那会关掉你的真实会话）。
 - 测试/临时会话的 omp transcript 在 `~/.omp/agent/sessions/--C--Temp-*`，`close` 不会删，手动 `rm -rf`。

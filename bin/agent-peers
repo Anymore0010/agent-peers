@@ -19,6 +19,7 @@ MAIL="$ROOT/mail"
 LOGS="$ROOT/logs"
 STATE="$ROOT/state"
 TASKS="$ROOT/tasks"
+GROUPS="$ROOT/groups"
 SELF_BIN="$BIN/agent-peers"
 
 warn() { printf 'agent-peers: %s\n' "$*" >&2; }
@@ -27,7 +28,7 @@ ts()   { date '+%Y-%m-%dT%H:%M:%S'; }
 kid()  { printf '%s-%04x' "$(date '+%Y%m%dT%H%M%S')" "$((RANDOM % 65536))"; }
 
 ensure() {
-  mkdir -p "$MAIL" "$LOGS" "$STATE" "$BIN" "$TASKS" || die "cannot create $ROOT"
+  mkdir -p "$MAIL" "$LOGS" "$STATE" "$BIN" "$TASKS" "$GROUPS" || die "cannot create $ROOT"
   if [ ! -f "$REG" ]; then
     printf 'name\trole\tpane\tpid\tcwd\tparent\tcreated\tdoing\tcharter\torigin\n' > "$REG"
     return 0
@@ -217,11 +218,11 @@ push_wake() { # pane name id [authority]
     eff="$authority"
   fi
   label="$eff"
-  [ "$eff" = user-delegated ] && label="user (delegated by $from)"
   st="$(pane_status "$pane")"
   case "$st" in
     idle)
-      if kero send "$pane" "新消息 $id${from:+ 来自 $from}（authority: $label）— 运行：$SELF_BIN inbox $name --ack；回信：$SELF_BIN reply $id \"结论\"" --enter >/dev/null 2>&1; then
+      # short wake: sender + authority tag + the one command to run; `inbox` prints the reply command
+      if kero send "$pane" "新消息 $id${from:+ 自 $from}（$label）— 运行：$SELF_BIN inbox $name --ack" --enter >/dev/null 2>&1; then
         printf 'agent-peers: pushed %s to %s\n' "$id" "$name" >&2
       else
         printf 'agent-peers: push failed; mail %s waits in %s/mail/%s\n' "$id" "$ROOT" "$name" >&2
@@ -236,9 +237,9 @@ push_wake() { # pane name id [authority]
   esac
 }
 
-do_send() { # from to kind reply_to body push [authority] [replace]
+do_send() { # from to kind reply_to body push [authority] [replace] [group]
   local from="$1" to="$2" kind="$3" rto="$4" body="$5" push="${6:-1}"
-  local authority="${7:-agent}" replace="${8:-0}"
+  local authority="${7:-agent}" replace="${8:-0}" group="${9:-}"
   local id f pane pending
   [ -n "$to" ] || die "no recipient"
   [ -n "$from" ] || from="$(whoami_name)"
@@ -263,8 +264,10 @@ do_send() { # from to kind reply_to body push [authority] [replace]
   mkdir -p "$MAIL/$to" || die "cannot create $MAIL/$to"
   f="$MAIL/$to/$id.msg"
   {
-    printf 'id: %s\nfrom: %s\nto: %s\nkind: %s\nreply-to: %s\nauthority: %s\ncreated: %s\n---\n' \
+    printf 'id: %s\nfrom: %s\nto: %s\nkind: %s\nreply-to: %s\nauthority: %s\ncreated: %s\n' \
       "$id" "$from" "$to" "$kind" "$rto" "$authority" "$(ts)"
+    [ -n "$group" ] && printf 'group: %s\n' "$group"
+    printf -- '---\n'
     printf '%s\n' "$body"
   } > "$f.tmp" && mv "$f.tmp" "$f"
   printf '%s\t%s\t%s\t%s\t%s\n' "$(ts)" "$from" "$to" "$kind" "$id" >> "$LOGS/all.log"
@@ -642,6 +645,71 @@ cmd_task_update() {
   task_view "$id"
 }
 
+# --- groups ----------------------------------------------------------------
+group_file() { printf '%s/%s' "$GROUPS" "$1"; }
+group_clean() { case "$1" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac; return 0; }
+group_members() { # group -> member names, one per line
+  local f; f="$(group_file "$1")"; [ -f "$f" ] || return 1
+  awk 'NF && $1 !~ /^#/ { sub(/\r$/, ""); if (!seen[$1]++) print $1 }' "$f"
+}
+group_save() { # group; members on stdin
+  local f tmp; f="$(group_file "$1")"; tmp="$f.tmp.$$"
+  awk 'NF && $1 !~ /^#/ { sub(/\r$/, ""); if (!seen[$1]++) print $1 }' > "$tmp" && mv "$tmp" "$f"
+}
+cmd_group() {
+  ensure
+  local sub="${1:-}"; [ -n "$sub" ] && shift || die "usage: agent-peers group create|add|remove|delete|show|ls …"
+  local g m f n
+  case "$sub" in
+    create)
+      g="${1:-}"; [ -n "$g" ] && shift || die "usage: agent-peers group create <group> <member…>"
+      group_clean "$g" || die "invalid group name: $g (allowed: letters digits . _ -)"
+      [ $# -gt 0 ] || die "group create needs at least one member"
+      for m in "$@"; do [ -n "$(reg_field "$m" 1)" ] || die "no such peer: $m"; done
+      mkdir -p "$GROUPS"
+      { for m in "$@"; do printf '%s\n' "$m"; done; } | group_save "$g"
+      printf 'group %s: %s\n' "$g" "$(group_members "$g" | tr '\n' ' ' | sed 's/ $//')"
+      ;;
+    add)
+      g="${1:-}"; [ -n "$g" ] && shift || die "usage: agent-peers group add <group> <member…>"
+      group_clean "$g" || die "invalid group name: $g"
+      group_members "$g" >/dev/null || die "no such group: $g"
+      [ $# -gt 0 ] || die "group add needs at least one member"
+      for m in "$@"; do [ -n "$(reg_field "$m" 1)" ] || die "no such peer: $m"; done
+      { group_members "$g"; for m in "$@"; do printf '%s\n' "$m"; done; } | group_save "$g"
+      printf 'group %s: %s\n' "$g" "$(group_members "$g" | tr '\n' ' ' | sed 's/ $//')"
+      ;;
+    remove|rm)
+      g="${1:-}"; [ -n "$g" ] && shift || die "usage: agent-peers group remove <group> <member…>"
+      group_members "$g" >/dev/null || die "no such group: $g"
+      local drop=" $* "
+      group_members "$g" | while IFS= read -r m; do
+        case "$drop" in *" $m "*) continue ;; esac
+        printf '%s\n' "$m"
+      done | group_save "$g"
+      printf 'group %s: %s\n' "$g" "$(group_members "$g" | tr '\n' ' ' | sed 's/ $//')"
+      ;;
+    delete|rmgroup)
+      g="${1:-}"; [ -n "$g" ] || die "usage: agent-peers group delete <group>"
+      f="$(group_file "$g")"; [ -f "$f" ] || die "no such group: $g"
+      rm -f "$f"; printf 'deleted group %s\n' "$g"
+      ;;
+    show|members)
+      g="${1:-}"; [ -n "$g" ] || die "usage: agent-peers group show <group>"
+      group_members "$g" || die "no such group: $g"
+      ;;
+    ls|list)
+      for f in "$GROUPS"/*; do
+        [ -f "$f" ] || continue
+        n="${f##*/}"
+        printf '%-16s %s\n' "$n" "$(group_members "$n" | tr '\n' ',' | sed 's/,$//')"
+      done
+      ;;
+    ""|-h|--help|help) printf 'usage: agent-peers group create|add|remove|delete|show|ls …\n' ;;
+    *) die "unknown group subcommand: $sub" ;;
+  esac
+}
+
 cmd_task() {
   local sub="${1:-}"; [ $# -gt 0 ] && shift
   case "$sub" in
@@ -889,8 +957,8 @@ cmd_spawn() {
 
 cmd_send() {
   ensure
-  local to="${1:-}"; [ -n "$to" ] && shift || die "usage: agent-peers send <peer> <text…> [--kind task] [--no-push] [--as NAME]"
-  local kind="note" rto="-" push=1 from="" body="" stdin=0 auth="agent" replace=0
+  local to="${1:-}"; [ -n "$to" ] && shift || die "usage: agent-peers send <peer|@group> <text…> [--kind task] [--no-push] [--as NAME] [--to MEMBER]"
+  local kind="note" rto="-" push=1 from="" body="" stdin=0 auth="agent" replace=0 only=""
   local -a text=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -899,6 +967,7 @@ cmd_send() {
       --no-push) push=0; shift ;;
       --user) auth="user"; shift ;;
       --replace) replace=1; shift ;;
+      --to) only="$2"; shift 2 ;;
       --as) from="$2"; shift 2 ;;
       -) stdin=1; shift ;;
       --) shift; text+=("$@"); break ;;
@@ -909,6 +978,32 @@ cmd_send() {
   [ "$stdin" = 1 ] && body="$(cat)"
   [ -n "$from" ] || from="$(whoami_name)"
   local id
+  case "$to" in
+    @*)
+      local g="${to#@}" m targets="" req
+      group_clean "$g" || die "invalid group name: $g"
+      local all; all="$(group_members "$g")" || die "no such group: @$g"
+      [ -n "$all" ] || die "group @$g has no members"
+      if [ -n "$only" ]; then
+        for req in ${only//,/ }; do
+          printf '%s\n' "$all" | grep -qxF "$req" || die "$req is not a member of @$g"
+          targets="$targets${targets:+ }$req"
+        done
+      else
+        targets="$(printf '%s\n' "$all" | tr '\n' ' ')"
+      fi
+      local rc=0 mid
+      for m in $targets; do
+        if mid="$(do_send "$from" "$m" "$kind" "$rto" "$body" "$push" "$auth" "$replace" "$g")"; then
+          printf 'sent %s -> @%s/%s (%s)\n' "$kind" "$g" "$m" "$mid"
+        else
+          rc=3
+          printf 'agent-peers: refused for @%s/%s\n' "$g" "$m" >&2
+        fi
+      done
+      exit "$rc"
+      ;;
+  esac
   if id="$(do_send "$from" "$to" "$kind" "$rto" "$body" "$push" "$auth" "$replace")"; then
     printf 'sent %s -> %s (%s)\n' "$kind" "$to" "$id"
   else
@@ -1099,7 +1194,7 @@ cmd_push() {
     printf 'no mail waiting for %s\n' "$peer"
     return 0
   fi
-  kero send "$pane" "有 $n 条未读 — 运行：$SELF_BIN inbox $peer --ack；回信：$SELF_BIN reply <消息id> \"结论\"" --enter >/dev/null 2>&1 \
+  kero send "$pane" "有 $n 条未读 — 运行：$SELF_BIN inbox $peer --ack" --enter >/dev/null 2>&1 \
     && printf 'pushed %s pending message(s) to %s\n' "$n" "$peer" \
     || { printf 'push failed; mail stays queued\n' >&2; return 1; }
 }
@@ -1374,8 +1469,9 @@ usage() {
                                                 start an omp peer in a Kero pane and register it
   agent-peers register <name> --pane <pane> [--role R] [--parent P]
                                                 adopt an already running pane
-  agent-peers send <peer> <text…> [--kind task|note|question] [--no-push] [--as NAME]
+  agent-peers send <peer|@group> <text…> [--kind task|note|question] [--no-push] [--as NAME] [--to MEMBER]
                                                 write to its mailbox and wake it; "-" reads stdin
+                                                @group fans out to every member; --to restricts to listed members
                                                 (spawn --task with --user marks that task as the user's)
   agent-peers reply <message-id> <text…>             answer a message (sender comes from the file)
   agent-peers done <peer> <summary…>                 report finished to the peer's parent
@@ -1405,9 +1501,13 @@ usage() {
   agent-peers trust [peer…]                          list or add persistent delegated peers: mail from them
                                                 is shown as authority: user (delegated by <peer>)
   agent-peers untrust <peer…>                        remove delegated peers
+  agent-peers group create <g> <member…>             define a named member list for @g broadcasts
+  agent-peers group add|remove <g> <member…>         edit members
+  agent-peers group show|ls ; group delete <g>       inspect / remove
+                                                send @g "…" broadcasts; send @g --to m1,m2 "…" targets members
 
 send flags: --kind task|note|question, --user (authority: user), --replace (supersede your
-waiting message to that peer), --no-push, --as NAME
+waiting message to that peer), --no-push, --as NAME, --to MEMBER[,MEMBER] (with @group)
 
 exit codes: 0 ok · 3 a message of yours already waits for that peer (use --replace)
             · 4 no such peer/task · 5 peer is waiting on the user · 6 pane gone · 124 timeout
@@ -1447,6 +1547,7 @@ case "$cmd" in
   trust)    cmd_trust "$@" ;;
   untrust)  cmd_untrust "$@" ;;
   task)     cmd_task "$@" ;;
+  group)    cmd_group "$@" ;;
   ""|-h|--help|help) usage ;;
   *)        die "unknown command: $cmd (agent-peers help)" ;;
 esac

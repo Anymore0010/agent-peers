@@ -42,6 +42,10 @@ $A task create --subject "写测试" --blocked-by task-1
 $A task list [--ready] [--mine] ; $A task get task-1
 $A task claim task-1 --rev 1               # ready 才能认领；改动用 --rev 做 CAS
 $A task complete task-1 --rev 2
+$A group create team prot autoeval         # 群组（一行一个成员）
+$A send @team "所有人同步"                  # 广播给所有成员（各自独立邮件+唤醒）
+$A send @team --to autoeval "只做这一条"    # 只 @ 群里某一位（必须是成员）
+$A group add|remove team <member> ; $A group show|ls ; $A group delete team
 ```
 
 ## peer 义务（spawn 提示里已写死）
@@ -54,6 +58,7 @@ $A task complete task-1 --rev 2
 4. 结束 `reply <消息id> "结论"`，再 `done <名字> "摘要"`。
 5. 只走 `agent-peers` 命令与文件，不要 `kero send` 往别人的 pane 打字。
 6. 被 `send` 唤醒时：先 `inbox <自己名字> --ack`，每条消息末尾都印着 `reply <id> "结论"` / `done <名> "摘要"` 的现成命令。
+7. 群组消息头带 `group: <群>`，收件人按 `to:` 判断；广播中 `@某人` 是普通文本，只有 `--to` 才会只投给指定成员。
 
 ## 必须知道的边界
 
