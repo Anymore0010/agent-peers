@@ -205,11 +205,23 @@ effective_authority() { # from declared -> user | user-delegated | agent
 }
 
 push_wake() { # pane name id [authority]
-  local pane="$1" name="$2" id="$3" authority="${4:-agent}" st
+  local pane="$1" name="$2" id="$3" authority="${4:-agent}" st f from="" auth="" eff label
+  # read the header so the wake text itself carries sender, authority and how to reply
+  f="$(find_msg "$id" 2>/dev/null || true)"
+  if [ -n "$f" ] && [ -f "$f" ]; then
+    from="$(sed -n 's/^from: //p' "$f" | head -1 | tr -d '\r')"
+    auth="$(sed -n 's/^authority: //p' "$f" | head -1 | tr -d '\r')"
+    [ -n "$auth" ] || auth=agent
+    eff="$(effective_authority "$from" "$auth")"
+  else
+    eff="$authority"
+  fi
+  label="$eff"
+  [ "$eff" = user-delegated ] && label="user (delegated by $from)"
   st="$(pane_status "$pane")"
   case "$st" in
     idle)
-      if kero send "$pane" "新消息 $id — 运行：$SELF_BIN inbox $name --ack" --enter >/dev/null 2>&1; then
+      if kero send "$pane" "新消息 $id${from:+ 来自 $from}（authority: $label）— 运行：$SELF_BIN inbox $name --ack；回信：$SELF_BIN reply $id \"结论\"" --enter >/dev/null 2>&1; then
         printf 'agents: pushed %s to %s\n' "$id" "$name" >&2
       else
         printf 'agents: push failed; mail %s waits in %s/mail/%s\n' "$id" "$ROOT" "$name" >&2
@@ -780,6 +792,7 @@ cmd_register() {
   [ -n "$cwd" ] || cwd="$PWD"
   reg_add "$name" "$role" "$pane" "$pid" "$(windir "$cwd")" "$parent" "external"
   printf 'registered %s (%s) pane %s origin=external\n' "$name" "$role" "$pane"
+  printf 'note: the other session needs no instructions in the message body — its wake text and inbox output carry the reply command\n'
 }
 
 bootstrap() { # name role parent task
@@ -1086,7 +1099,7 @@ cmd_push() {
     printf 'no mail waiting for %s\n' "$peer"
     return 0
   fi
-  kero send "$pane" "有 $n 条未读 — 运行：$SELF_BIN inbox $peer --ack" --enter >/dev/null 2>&1 \
+  kero send "$pane" "有 $n 条未读 — 运行：$SELF_BIN inbox $peer --ack；回信：$SELF_BIN reply <消息id> \"结论\"" --enter >/dev/null 2>&1 \
     && printf 'pushed %s pending message(s) to %s\n' "$n" "$peer" \
     || { printf 'push failed; mail stays queued\n' >&2; return 1; }
 }
@@ -1207,6 +1220,8 @@ cmd_inbox() {
         cat "$f"
       fi
       printf '\n'
+      printf '回复本消息：%s reply %s "结论"   · 完成后：%s done %s "摘要"\n\n' \
+        "$SELF_BIN" "$(basename "$f" .msg)" "$SELF_BIN" "$me"
       if [ "$ack" = 1 ]; then mkdir -p "$d/.doing"; mv "$f" "$d/.doing/"; fi
     done
   fi

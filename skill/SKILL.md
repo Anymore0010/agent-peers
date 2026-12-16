@@ -53,6 +53,7 @@ $A task complete task-1 --rev 2
 3. 开工 `me --doing "一句话"`，完事 `me --doing ""`。
 4. 结束 `reply <消息id> "结论"`，再 `done <名字> "摘要"`。
 5. 只走 `agents` 命令与文件，不要 `kero send` 往别人的 pane 打字。
+6. 被 `send` 唤醒时：先 `inbox <自己名字> --ack`，每条消息末尾都印着 `reply <id> "结论"` / `done <名> "摘要"` 的现成命令。
 
 ## 必须知道的边界
 

@@ -120,6 +120,7 @@ agents task reassign task-2 --rev 2 --owner worker-1   # 仅 Lead
 - **常驻委托**：`agents trust <peer>` 后，所有 `from` 是该 peer 的邮件显示为 `authority: user (delegated by <peer>)`，不用每次转发都加 `--user`；`agents untrust <peer>` 取消、`agents trust` 查看。同样只是本机协作约定，不是认证（任何本机 agent 可 `--as` 冒名）。
 - 邮箱生命周期：未读 → `inbox --ack` 认领进 `.doing/` → `reply`/`done` 结清进 `.read/`；崩了用 `inflight` 看、`redeliver` 重投、`settle` 标已处理。
 - 只有 `idle` 会被唤醒（`working` 排队；`waiting` 是它在等人，打字会答掉弹窗）。
+- 唤醒文案与 `inbox` 输出自带协议：发件人、authority、`inbox --ack`、`reply <id> "结论"`、`done <名> "摘要"`——`register` 进来的外部会话不必在正文里写回复说明。
 
 ## 数据放哪、怎么清
 
