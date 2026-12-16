@@ -175,6 +175,7 @@ $A log worker-1
 - **未读队列**：邮件按到达顺序排队，可积压多条；状态只在对方读时统一改变（`inbox --ack`
   把该 peer 的全部未读认领进 `.doing/`，再逐条 `reply`/`done` 结清到 `.read/`）。
   `--replace` 可显式顶掉同一发送者给该 peer 的所有未读（进 `.superseded/`）。
+  唤醒只在邮箱 **0→1** 时注入一次；积压期间不重复唤醒，`wait`/`push` 的 `有 N 条未读` 汇总报总数。
 - **唤醒靠 `wait` 收尾**：发送瞬间对端若在收尾（`working`），邮件先留邮箱；`agent-peers wait <peer>`
   到达 `idle` 时会**自动补投**（`--no-push` 可关），并在有未结清认领时提示 `redeliver`。
   仍可手动 `push <peer>`。

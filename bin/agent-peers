@@ -250,6 +250,11 @@ do_send() { # from to kind reply_to body push [authority] [replace] [group]
       fi
       ;;
   esac
+  local unread_before=0
+  for pending in "$MAIL/$to"/*.msg; do
+    [ -e "$pending" ] || continue
+    unread_before=$((unread_before + 1))
+  done
   id="$(kid)"
   mkdir -p "$MAIL/$to" || die "cannot create $MAIL/$to"
   f="$MAIL/$to/$id.msg"
@@ -263,7 +268,10 @@ do_send() { # from to kind reply_to body push [authority] [replace] [group]
   printf '%s\t%s\t%s\t%s\t%s\n' "$(ts)" "$from" "$to" "$kind" "$id" >> "$LOGS/all.log"
   printf '%s\n' "$id"
   if [ "$push" = 1 ]; then
-    if pane="$(pane_of "$to")"; then
+    if [ "$unread_before" -gt 0 ]; then
+      # mailbox already had unread mail: one wake per 0→1 transition; summary covers the rest
+      printf 'agent-peers: %s already has %s unread — queued without an extra wake\n' "$to" "$unread_before" >&2
+    elif pane="$(pane_of "$to")"; then
       push_wake "$pane" "$to" "$id" "$(effective_authority "$from" "$authority")"
     else
       printf 'agent-peers: %s is not registered and no live pane answers — mail %s is queued only\n' \
