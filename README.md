@@ -1,7 +1,7 @@
 # agent-peers
 
 多会话 agent 协作的**运行时**：一个 shell CLI + 一套文件协议，让多个 agent 会话互相派活、
-收结论、留审计；配合 [Kero](https://github.com/anthropics/kero) 的 pane 与 git worktree 做隔离。
+收结论、留审计；配合 [Kero](https://kero.sh/)（面向 coding agent 的终端，会话常驻 `kerod` 守护进程）的 pane 与 git worktree 做隔离。
 
 omp 侧的原生工具在 [`ai-tool-plugins`](https://github.com/Anymore0010/ai-tool-plugins)
 的 `omp/omp-agent-peers` 插件里；本仓库是它调用的 CLI、协议与 MCP 入口。
@@ -23,7 +23,7 @@ install.sh      装 skill 到 ~/.agents/skills/agent-peers/
 | 依赖 | 什么时候需要 | 说明 |
 |---|---|---|
 | **bash ≥ 4.4 + coreutils** | 总是 | Windows 用 Git Bash 或 WSL；macOS 自带 bash 3.2 不兼容（`set -u` + 空数组），`brew install bash` 后用 4.x |
-| **Kero**（`kero` 在 PATH 且 app 在跑） | 唤醒、实时状态、`wait` / `steer` / `push` / `spawn` / `close` | 纯邮箱（`send --no-push` / `inbox` / `reply` / `done` / `ls` / `find`）不需要 |
+| **Kero**（[kero.sh](https://kero.sh/)，`kero` 在 PATH 且 `kerod` 在跑） | 唤醒、实时状态、`wait` / `steer` / `push` / `spawn` / `close` | 面向 coding agent 的终端：会话跑在 `kerod` 守护进程里，`kero` CLI 可读写 pane、驱动 Claude Code / Codex 等；纯邮箱（`send --no-push` / `inbox` / `reply` / `done` / `ls` / `find`）不需要 |
 | **omp** | `spawn` 起会话；原生 `peers_*` 工具 | `spawn` 的提示词跑的是 `omp …`；别的 agent 用 `register` 收养已有会话即可 |
 | **python3** | MCP 入口、`mcp/selftest.py` | 只用标准库 |
 | **git** | `spawn --worktree`、`close --purge` | 可选 |
